@@ -22,6 +22,16 @@ const PORT = process.env.PORT || 3000;
 /* -------------------- PostgreSQL -------------------- */
 const pool = new Pool({
   connectionString: process.env.DATABASE_URL,
+  keepAlive: true,
+  keepAliveInitialDelayMillis: 10000,
+  idleTimeoutMillis: 30000,       // Rilascia client inattivi per evitare socket chiusi dal firewall
+  connectionTimeoutMillis: 5000,  // Timeout rapido in caso di problemi di rete
+  max: 10,
+});
+
+pool.on("error", (err) => {
+  // Gestisce silenziosamente errori su client inattivi riciclati dal pool
+  console.warn("Avviso client PostgreSQL inattivo riciclato:", err.message);
 });
 
 async function initDbSchema() {
@@ -66,12 +76,31 @@ async function initDbSchema() {
       ALTER TABLE studies 
       ALTER COLUMN status DROP DEFAULT;
     `);
-    console.log("✅ Schema database verificato con successo.");
+    // Indici per velocizzare ricerche e subquery
+    await pool.query(`
+      CREATE INDEX IF NOT EXISTS idx_study_arms_study_id ON study_arms(study_id);
+    `);
+    await pool.query(`
+      CREATE INDEX IF NOT EXISTS idx_studies_created_at ON studies(created_at ASC);
+    `);
+    await pool.query(`
+      CREATE INDEX IF NOT EXISTS idx_studies_status ON studies(status);
+    `);
+    console.log("✅ Schema database verificato con successo e indici pronti.");
   } catch (error) {
     console.error("❌ Errore durante la verifica dello schema database:", error);
   }
 }
 initDbSchema();
+
+// Heartbeat periodico anti-standby (ogni 4 minuti): mantiene la connessione DB e il processo caldi
+setInterval(async () => {
+  try {
+    await pool.query("SELECT 1");
+  } catch (e) {
+    // Gestito dal pool
+  }
+}, 4 * 60 * 1000);
 
 /* -------------------- Autenticazione modifiche (server-side) --------------
  * La password non è più verificata solo nel browser (bypassabile da
@@ -225,7 +254,13 @@ app.post("/api/verify-password", editAuthLimiter, requireEditAuth, (_req, res) =
 app.get("/api/studies", async (_req, res) => {
   try {
     const { rows } = await pool.query(`
-      SELECT s.*, 
+      SELECT s.id, s.title, s.subtitle, s.study_code, s.clinical_areas, 
+             s.specific_clinical_areas, s.further_specifics, s.treatment_setting,
+             s.min_treatment_line, s.max_treatment_line, s.internal_notes,
+             s.pi_contacts, s.status, s.criteria, s.created_at, s.updated_at,
+             s.study_schema_mime,
+             (s.protocol_pdf IS NOT NULL) AS has_protocol_pdf,
+             (s.study_schema IS NOT NULL) AS has_study_schema,
              COALESCE(
                (SELECT json_agg(json_build_object('arm_code', a.arm_code, 'arm_label', a.arm_label) ORDER BY a.sort_order)
                 FROM study_arms a WHERE a.study_id = s.id),

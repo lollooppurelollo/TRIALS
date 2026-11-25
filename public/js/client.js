@@ -1052,6 +1052,10 @@ document.addEventListener("DOMContentLoaded", () => {
         }
 
         // Setting
+        const studySettingGrid = document.getElementById("studyTreatmentSettingCardGrid");
+        if (studyTreatmentSettingSelect && studySettingGrid) {
+            renderVisualSettingSelector(studyTreatmentSettingSelect, studySettingGrid, selectedAreas);
+        }
         if (studyTreatmentSettingSelect)
             studyTreatmentSettingSelect.value = study.treatment_setting || "";
 
@@ -1060,7 +1064,6 @@ document.addEventListener("DOMContentLoaded", () => {
         if (studyClinicalAreasSelect && studyAreaGrid) {
             syncVisualAreaState(studyClinicalAreasSelect, studyAreaGrid, true);
         }
-        const studySettingGrid = document.getElementById("studyTreatmentSettingCardGrid");
         if (studyTreatmentSettingSelect && studySettingGrid) {
             syncVisualSettingState(studyTreatmentSettingSelect, studySettingGrid);
         }
@@ -1164,6 +1167,27 @@ document.addEventListener("DOMContentLoaded", () => {
         "Altro": "AL"
     };
 
+    // Cache locale per /api/studies (riduce chiamate di rete e velocizza ricerche a 0ms)
+    let _cachedStudies = null;
+    let _cachedStudiesTime = 0;
+
+    async function getStudies(forceRefresh = false) {
+        const now = Date.now();
+        if (!forceRefresh && _cachedStudies && (now - _cachedStudiesTime < 60000)) {
+            return _cachedStudies;
+        }
+        const res = await fetch("/api/studies");
+        if (!res.ok) throw new Error("Errore recupero studi");
+        _cachedStudies = await res.json();
+        _cachedStudiesTime = now;
+        return _cachedStudies;
+    }
+
+    function invalidateStudiesCache() {
+        _cachedStudies = null;
+        _cachedStudiesTime = 0;
+    }
+
     let isCodeDuplicate = false;
 
     async function validateStudyCode() {
@@ -1176,8 +1200,7 @@ document.addEventListener("DOMContentLoaded", () => {
         }
 
         try {
-            const response = await fetch("/api/studies");
-            const studies = await response.json();
+            const studies = await getStudies();
 
             const duplicateExists = studies.some(
                 (s) => s.study_code && s.study_code.trim().toLowerCase() === codeValue.toLowerCase()
@@ -1215,8 +1238,7 @@ document.addEventListener("DOMContentLoaded", () => {
         }
 
         try {
-            const response = await fetch("/api/studies");
-            const studies = await response.json();
+            const studies = await getStudies();
 
             // Pattern: AREAPREFIX-SPECPREFIX-NNN
             const pattern = new RegExp(`^${areaPrefix}-${specPrefix}-(\\d+)$`, 'i');
@@ -1344,13 +1366,60 @@ document.addEventListener("DOMContentLoaded", () => {
         });
     }
 
-    /** Inizializza i selettori visivi a schede per Setting del Trattamento */
-    function renderVisualSettingSelector(selectEl, gridContainerEl) {
+    /** Mappa dei setting ammessi per specifica area clinica (es. Mammella e Ginecologico non hanno Localmente Avanzato) */
+    const CLINICAL_AREA_SETTINGS = {
+        "Mammella": ["Metastatico", "Adiuvante", "Neo-adiuvante"],
+        "Ginecologico": ["Metastatico", "Adiuvante", "Neo-adiuvante"],
+        "Polmone": ["Metastatico", "Localmente Avanzato", "Adiuvante", "Neo-adiuvante"],
+        "Gastro-Intestinale": ["Metastatico", "Localmente Avanzato", "Adiuvante", "Neo-adiuvante"],
+        "Prostata e Vie Urinarie": ["Metastatico", "Localmente Avanzato", "Adiuvante", "Neo-adiuvante"],
+        "Melanoma e Cute": ["Metastatico", "Localmente Avanzato", "Adiuvante", "Neo-adiuvante"],
+        "Testa-Collo": ["Metastatico", "Localmente Avanzato", "Adiuvante", "Neo-adiuvante"],
+        "Fase 1": ["Metastatico", "Localmente Avanzato", "Adiuvante", "Neo-adiuvante"],
+        "Altro": ["Metastatico", "Localmente Avanzato", "Adiuvante", "Neo-adiuvante"],
+    };
+
+    /** Restituisce i setting disponibili per un'area (o array di aree per gli studi) */
+    function getSettingsForAreas(areaOrAreas) {
+        if (!areaOrAreas || (Array.isArray(areaOrAreas) && areaOrAreas.length === 0)) {
+            return ["Metastatico", "Localmente Avanzato", "Adiuvante", "Neo-adiuvante"];
+        }
+        const areas = Array.isArray(areaOrAreas) ? areaOrAreas : [areaOrAreas];
+        // Se TUTTE le aree selezionate escludono Localmente Avanzato (es. solo Mammella)
+        const canHaveLocAv = areas.some(a => {
+            const list = CLINICAL_AREA_SETTINGS[a];
+            return list ? list.includes("Localmente Avanzato") : true;
+        });
+        if (!canHaveLocAv) {
+            return ["Metastatico", "Adiuvante", "Neo-adiuvante"];
+        }
+        return ["Metastatico", "Localmente Avanzato", "Adiuvante", "Neo-adiuvante"];
+    }
+
+    /** Inizializza i selettori visivi a schede per Setting del Trattamento in base all'area clinica */
+    function renderVisualSettingSelector(selectEl, gridContainerEl, areaOrAreas = null) {
         if (!selectEl || !gridContainerEl) return;
         gridContainerEl.innerHTML = "";
 
-        const settings = ["Metastatico", "Localmente Avanzato", "Adiuvante", "Neo-adiuvante"];
-        gridContainerEl.className = "grid grid-cols-2 sm:grid-cols-4 gap-3";
+        const settings = getSettingsForAreas(areaOrAreas);
+
+        // Se l'opzione attualmente selezionata non è valida per questa patologia, resettala
+        if (selectEl.value && !settings.includes(selectEl.value)) {
+            selectEl.value = "";
+            selectEl.dispatchEvent(new Event("change"));
+        }
+
+        // Sincronizza visibilità delle option nel select nativo
+        Array.from(selectEl.options).forEach(opt => {
+            if (!opt.value) return;
+            const isAllowed = settings.includes(opt.value);
+            opt.disabled = !isAllowed;
+            opt.hidden = !isAllowed;
+        });
+
+        gridContainerEl.className = settings.length <= 3 
+            ? "grid grid-cols-1 sm:grid-cols-3 gap-3" 
+            : "grid grid-cols-2 sm:grid-cols-4 gap-3";
 
         settings.forEach(setting => {
             const cfg = SETTING_CONFIG[setting];
@@ -1652,7 +1721,7 @@ document.addEventListener("DOMContentLoaded", () => {
     }
     const patientSettingGrid = document.getElementById("treatmentSettingCardGrid");
     if (treatmentSettingSelect && patientSettingGrid) {
-        renderVisualSettingSelector(treatmentSettingSelect, patientSettingGrid);
+        renderVisualSettingSelector(treatmentSettingSelect, patientSettingGrid, clinicalAreaSelect?.value);
     }
 
     const studyAreaGrid = document.getElementById("studyClinicalAreasCardGrid");
@@ -1661,7 +1730,10 @@ document.addEventListener("DOMContentLoaded", () => {
     }
     const studySettingGrid = document.getElementById("studyTreatmentSettingCardGrid");
     if (studyTreatmentSettingSelect && studySettingGrid) {
-        renderVisualSettingSelector(studyTreatmentSettingSelect, studySettingGrid);
+        const initialStudyAreas = studyClinicalAreasSelect
+            ? Array.from(studyClinicalAreasSelect.selectedOptions).map((o) => o.value)
+            : [];
+        renderVisualSettingSelector(studyTreatmentSettingSelect, studySettingGrid, initialStudyAreas);
     }
 
     const studyArmsGrid = document.getElementById("studyArmsCountCardGrid");
@@ -1696,6 +1768,11 @@ document.addEventListener("DOMContentLoaded", () => {
             const currentVal = specificClinicalAreasSelect ? specificClinicalAreasSelect.value : "";
             updatePatientFurtherSpecifics(currentVal, {});
             syncVisualAreaState(clinicalAreaSelect, patientAreaGrid, false);
+
+            // Aggiorna dinamicamente i setting validi (es. Mammella/Ginecologico escludono Localmente Avanzato)
+            if (treatmentSettingSelect && patientSettingGrid) {
+                renderVisualSettingSelector(treatmentSettingSelect, patientSettingGrid, e.target.value);
+            }
         });
     }
     // Aggiorna specifiche ulteriori paziente quando cambia specifica area clinica
@@ -1720,6 +1797,11 @@ document.addEventListener("DOMContentLoaded", () => {
                 : [];
             autoGenerateStudyCode(selectedAreas, selectedSpecific);
             syncVisualAreaState(studyClinicalAreasSelect, studyAreaGrid, true);
+
+            // Aggiorna dinamicamente i setting dello studio (es. esclude Localmente Avanzato se solo Mammella)
+            if (studyTreatmentSettingSelect && studySettingGrid) {
+                renderVisualSettingSelector(studyTreatmentSettingSelect, studySettingGrid, selectedAreas);
+            }
         });
     }
     // Rigenera il codice anche quando cambia la Specifica Area Clinica
@@ -2138,6 +2220,9 @@ document.addEventListener("DOMContentLoaded", () => {
                     }
                     return;
                 }
+                // Invalida cache locale per vedere subito il nuovo/aggiornato studio
+                invalidateStudiesCache();
+
                 // Reset edit mode
                 resetFormEditMode();
                 studyForm.reset();
@@ -2170,6 +2255,9 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
     if (searchForm) {
+        // Prefetch silenzioso in background al caricamento della pagina paziente per ricerca istantanea
+        getStudies().catch(() => {});
+
         searchForm.addEventListener("submit", async (e) => {
             e.preventDefault();
             const patientData = {
@@ -2181,8 +2269,7 @@ document.addEventListener("DOMContentLoaded", () => {
                     : null,
                 furtherSpecifics: collectFurtherSpecifics(document.getElementById("patientFurtherSpecificsList")),
             };
-            const response = await fetch("/api/studies");
-            const studies = await response.json();
+            const studies = await getStudies();
             const filteredStudies = studies.filter((study) => {
                 const clinicalAreaMatch = study.clinical_areas.includes(
                     patientData.clinicalAreas,
@@ -3792,6 +3879,7 @@ document.addEventListener("DOMContentLoaded", () => {
                     const id = e.target.closest(".remove-study-btn").dataset.id;
                     showPasswordModal(async () => {
                         await authFetch(`/api/studies/${id}`, { method: "DELETE" });
+                        invalidateStudiesCache();
                         fetchAndRenderTrials();
                     });
                 });
@@ -3816,8 +3904,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
     async function fetchAndRenderTrials() {
         if (!doctorTrialListDiv) return;
-        const response = await fetch("/api/studies");
-        let studies = await response.json();
+        let studies = await getStudies();
         const ca = filterClinicalAreaSelect?.value || "";
         const sca = filterSpecificClinicalAreasSelect?.value || "";
         const ts = filterTreatmentSettingSelect?.value || "";
@@ -4518,10 +4605,9 @@ document.addEventListener("DOMContentLoaded", () => {
     if (openMapBtn) {
         openMapBtn.addEventListener("click", async () => {
             studyMapModal.classList.remove("hidden");
-            // Carica tutti gli studi
+            // Carica tutti gli studi (usa cache se disponibile)
             try {
-                const res = await fetch("/api/studies");
-                _mapAllStudies = await res.json();
+                _mapAllStudies = await getStudies();
             } catch (err) {
                 console.error("Errore fetch studi per mappa:", err);
                 _mapAllStudies = [];
@@ -4651,8 +4737,8 @@ document.addEventListener("DOMContentLoaded", () => {
             : [...(specificClinicalAreasMap[selectedArea] || [])];
         columns = columns.filter(c => c && c.toLowerCase() !== "altro" && c.toLowerCase() !== "non specificato");
 
-        // 3. Setting (righe)
-        const settings = selectedSetting ? [selectedSetting] : ["Metastatico", "Localmente Avanzato", "Adiuvante", "Neo-adiuvante"];
+        // 3. Setting (righe) — dinamici per area clinica (es. Mammella esclude Localmente Avanzato)
+        const settings = selectedSetting ? [selectedSetting] : getSettingsForAreas(selectedArea);
 
         if (columns.length === 0) {
             studyMapCanvasOuter.innerHTML = `<div style="display:flex;align-items:center;justify-content:center;height:200px;color:#94a3b8;font-size:14px;">Seleziona almeno un'area specifica</div>`;
