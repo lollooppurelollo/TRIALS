@@ -70,6 +70,10 @@ async function initDbSchema() {
     `);
     await pool.query(`
       ALTER TABLE studies 
+      ADD COLUMN IF NOT EXISTS study_type VARCHAR(100) NULL;
+    `);
+    await pool.query(`
+      ALTER TABLE studies 
       ADD COLUMN IF NOT EXISTS further_specifics JSONB DEFAULT '{}'::jsonb;
     `);
     await pool.query(`
@@ -85,6 +89,9 @@ async function initDbSchema() {
     `);
     await pool.query(`
       CREATE INDEX IF NOT EXISTS idx_studies_status ON studies(status);
+    `);
+    await pool.query(`
+      CREATE INDEX IF NOT EXISTS idx_studies_study_type ON studies(study_type);
     `);
     console.log("✅ Schema database verificato con successo e indici pronti.");
   } catch (error) {
@@ -165,6 +172,11 @@ const ALLOWED_CLINICAL_AREAS = [
 ];
 const ALLOWED_TREATMENT_SETTINGS = ["Metastatico", "Localmente Avanzato", "Adiuvante", "Neo-adiuvante"];
 const ALLOWED_STUDY_STATUSES = ["in_attivazione", "attivo", "arruolamento_terminato"];
+const ALLOWED_STUDY_TYPES = [
+  "Osservazionale",
+  "Interventistico senza farmaco",
+  "Interventistico con farmaco",
+];
 const ALLOWED_EVENT_TYPES = [
   "oncological_visit",
   "blood_test",
@@ -257,7 +269,7 @@ app.get("/api/studies", async (_req, res) => {
       SELECT s.id, s.title, s.subtitle, s.study_code, s.clinical_areas, 
              s.specific_clinical_areas, s.further_specifics, s.treatment_setting,
              s.min_treatment_line, s.max_treatment_line, s.internal_notes,
-             s.pi_contacts, s.status, s.criteria, s.created_at, s.updated_at,
+             s.pi_contacts, s.status, s.study_type, s.criteria, s.created_at, s.updated_at,
              s.study_schema_mime,
              (s.protocol_pdf IS NOT NULL) AS has_protocol_pdf,
              (s.study_schema IS NOT NULL) AS has_study_schema,
@@ -338,6 +350,14 @@ app.post("/api/studies", editAuthLimiter, requireEditAuth, async (req, res) => {
     ) {
       client.release();
       return res.status(400).json({ error: "treatment_setting non valido." });
+    }
+    if (studyData.study_type !== undefined) {
+      const cleanStudyType = toStrOrNull(studyData.study_type);
+      if (cleanStudyType && !ALLOWED_STUDY_TYPES.includes(cleanStudyType)) {
+        client.release();
+        return res.status(400).json({ error: "study_type non valido." });
+      }
+      studyData.study_type = cleanStudyType;
     }
 
     await client.query("BEGIN");
@@ -571,6 +591,15 @@ app.put("/api/studies/:id", editAuthLimiter, requireEditAuth, async (req, res) =
 
     // Gestione file: aggiorna solo se un nuovo file è stato inviato
     const studyData = { ...rawStudyData };
+
+    if (studyData.study_type !== undefined) {
+      const cleanStudyType = toStrOrNull(studyData.study_type);
+      if (cleanStudyType && !ALLOWED_STUDY_TYPES.includes(cleanStudyType)) {
+        client.release();
+        return res.status(400).json({ error: "study_type non valido." });
+      }
+      studyData.study_type = cleanStudyType;
+    }
 
     if (studyData.protocol_pdf) {
       studyData.protocol_pdf = await compressPdf(studyData.protocol_pdf);

@@ -150,6 +150,16 @@
           </select>
           <div id="studyStatusCardGrid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3"></div>
         </div>
+        <div class="md:col-span-2">
+          <label class="block text-sm font-bold text-slate-800 mb-2.5">Tipologia dello Studio</label>
+          <select id="studyType" class="sr-only">
+            <option value="" selected>— Non Specificato —</option>
+            <option value="Osservazionale">👁️ Osservazionale</option>
+            <option value="Interventistico senza farmaco">🩺 Interventistico senza farmaco</option>
+            <option value="Interventistico con farmaco">💊 Interventistico con farmaco</option>
+          </select>
+          <div id="studyTypeCardGrid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3"></div>
+        </div>
       </div>
     </div>
 
@@ -226,7 +236,7 @@
 
     <textarea id="studyImportTextarea" rows="4"
               class="w-full p-3 border border-slate-200 rounded-lg font-mono text-xs text-slate-800 bg-slate-50 focus:outline-none"
-              placeholder='{"study":{"title":"...","subtitle":"...","clinical_areas":["Polmone"],"specific_clinical_areas":["NSCLC"],"treatment_setting":"Metastatico","min_treatment_line":1,"max_treatment_line":1,"criteria":[{"type":"inclusion","text":"..."},{"type":"exclusion","text":"..."}]}}'></textarea>
+              placeholder='{"study":{"title":"...","subtitle":"...","clinical_areas":["Polmone"],"specific_clinical_areas":["NSCLC"],"treatment_setting":"Metastatico","study_type":"Interventistico con farmaco","min_treatment_line":1,"max_treatment_line":1,"criteria":[{"type":"inclusion","text":"..."},{"type":"exclusion","text":"..."}]}}'></textarea>
 
     <div id="studyImportMsg" class="mt-1 text-xs hidden"></div>
 
@@ -342,6 +352,10 @@
           <div id="modalFurtherSpecificsContainer" class="hidden flex items-center gap-1.5 bg-purple-50 rounded-lg px-2.5 py-1 border border-purple-100">
             <i class="fas fa-dna text-purple-600 text-[10px]"></i>
             <span class="font-semibold text-purple-900" id="modalFurtherSpecificsText">—</span>
+          </div>
+          <div id="modalStudyTypeContainer" class="hidden flex items-center gap-1.5 bg-sky-50 rounded-lg px-2.5 py-1 border border-sky-100">
+            <i class="fas fa-flask text-sky-600 text-[10px]"></i>
+            <span class="font-semibold text-sky-900" id="modalStudyTypeText">—</span>
           </div>
         </div>
         <button id="modalEditStudyBtn"
@@ -545,6 +559,16 @@
             <option value="Localmente Avanzato">Localmente Avanzato</option>
             <option value="Adiuvante">Adiuvante</option>
             <option value="Neo-adiuvante">Neo-adiuvante</option>
+          </select>
+        </div>
+
+        <div>
+          <label for="mapStudyType" class="block text-xs font-bold text-slate-400 uppercase tracking-wider">Tipologia Studio (Opzionale)</label>
+          <select id="mapStudyType" class="mt-1.5 p-2.5 w-full border border-slate-200 rounded-xl bg-white text-slate-900 text-sm">
+            <option value="">Tutte le tipologie</option>
+            <option value="Osservazionale">Osservazionale</option>
+            <option value="Interventistico senza farmaco">Interventistico senza farmaco</option>
+            <option value="Interventistico con farmaco">Interventistico con farmaco</option>
           </select>
         </div>
 

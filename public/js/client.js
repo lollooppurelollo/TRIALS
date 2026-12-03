@@ -609,6 +609,7 @@ document.addEventListener("DOMContentLoaded", () => {
         "studySpecificClinicalAreaContainer",
     );
     const studyStatusSelect = document.getElementById("studyStatus");
+    const studyTypeSelect = document.getElementById("studyType");
     const doctorTrialListDiv = document.querySelector(
         "#trialListSection #trialList",
     );
@@ -823,6 +824,15 @@ document.addEventListener("DOMContentLoaded", () => {
         return allowed.includes(s) ? s : "";
     }
 
+    function normalizeStudyType(v) {
+        const s = String(v ?? "").trim().toLowerCase().replace(/[_-]+/g, " ").replace(/\s+/g, " ");
+        if (!s) return "";
+        if (s === "osservazionale") return "Osservazionale";
+        if (s === "interventistico senza farmaco") return "Interventistico senza farmaco";
+        if (s === "interventistico con farmaco") return "Interventistico con farmaco";
+        return "";
+    }
+
     function normalizeClinicalAreas(arr) {
         const allowed = [
             "Mammella",
@@ -868,6 +878,18 @@ document.addEventListener("DOMContentLoaded", () => {
         const internal_notes = String(study.internal_notes ?? study.notes ?? "").trim();
         const pi_contacts = String(study.pi_contacts ?? study.contacts ?? study.pi ?? "").trim();
         const status = study.status && ["in_attivazione", "attivo", "arruolamento_terminato"].includes(study.status) ? study.status : null;
+
+        const rawStudyType = study.study_type ?? study.tipologia ?? study.tipologia_studio ?? "";
+        let study_type = null;
+        if (String(rawStudyType).trim() !== "") {
+            const normalizedType = normalizeStudyType(rawStudyType);
+            if (!normalizedType) {
+                throw new Error(
+                    "Valore 'study_type' non valido. Valori ammessi: 'Osservazionale', 'Interventistico senza farmaco', 'Interventistico con farmaco'.",
+                );
+            }
+            study_type = normalizedType;
+        }
 
         const title = String(study.title ?? "").trim();
         if (!title) throw new Error("Manca 'title'.");
@@ -993,6 +1015,7 @@ document.addEventListener("DOMContentLoaded", () => {
             internal_notes,
             pi_contacts,
             status,
+            study_type,
             criteria,
             arms,
             events,
@@ -1089,12 +1112,13 @@ document.addEventListener("DOMContentLoaded", () => {
             if (maxTreatmentLineInput) maxTreatmentLineInput.value = "";
         }
 
-        // Note interne e contatti PI
+        // Note interne, contatti PI, stato e tipologia studio
         if (studyInternalNotesInput) studyInternalNotesInput.value = study.internal_notes || "";
         if (studyPiContactsInput) studyPiContactsInput.value = study.pi_contacts || "";
         if (studyStatusSelect) studyStatusSelect.value = study.status || "";
+        if (studyTypeSelect) studyTypeSelect.value = study.study_type || "";
 
-        // Sincronizza card per Numero Bracci e Stato Studio
+        // Sincronizza card per Numero Bracci, Stato Studio e Tipologia Studio
         const studyArmsGrid = document.getElementById("studyArmsCountCardGrid");
         if (studyArmsCount && studyArmsGrid) {
             syncVisualArmsCountState(studyArmsCount, studyArmsGrid);
@@ -1102,6 +1126,10 @@ document.addEventListener("DOMContentLoaded", () => {
         const studyStatusGrid = document.getElementById("studyStatusCardGrid");
         if (studyStatusSelect && studyStatusGrid) {
             syncVisualStudyStatusState(studyStatusSelect, studyStatusGrid);
+        }
+        const studyTypeGrid = document.getElementById("studyTypeCardGrid");
+        if (studyTypeSelect && studyTypeGrid) {
+            syncVisualStudyTypeState(studyTypeSelect, studyTypeGrid);
         }
 
         // Criteri: svuota e ricrea
@@ -1633,6 +1661,76 @@ document.addEventListener("DOMContentLoaded", () => {
         });
     }
 
+    /** Inizializza il selettore visivo per Tipologia dello Studio */
+    function renderVisualStudyTypeSelector(selectEl, gridContainerEl) {
+        if (!selectEl || !gridContainerEl) return;
+        gridContainerEl.innerHTML = "";
+
+        const types = [
+            { val: "", badge: "⚪", title: "Non Specificato", desc: "Tipologia non indicata", activeStyle: "border-2 border-slate-600 bg-slate-100 text-slate-900", checkColor: "text-slate-600" },
+            { val: "Osservazionale", badge: "👁️", title: "Osservazionale", desc: "Solo osservazione / registri", activeStyle: "border-2 border-sky-500 bg-sky-50/70 text-sky-950", checkColor: "text-sky-600" },
+            { val: "Interventistico senza farmaco", badge: "🩺", title: "Interventistico senza farmaco", desc: "Procedure, device, RT, diagnostica", activeStyle: "border-2 border-indigo-500 bg-indigo-50/70 text-indigo-950", checkColor: "text-indigo-600" },
+            { val: "Interventistico con farmaco", badge: "💊", title: "Interventistico con farmaco", desc: "Sperimentazione farmacologica", activeStyle: "border-2 border-emerald-600 bg-emerald-50/70 text-emerald-950", checkColor: "text-emerald-600" },
+        ];
+
+        types.forEach(tp => {
+            const isSelected = (selectEl.value || "") === tp.val;
+            const card = document.createElement("button");
+            card.type = "button";
+            card.dataset.value = tp.val;
+            card.className = isSelected
+                ? `visual-study-type-card p-3 rounded-xl ${tp.activeStyle} font-semibold text-left transition-all duration-200 shadow-xs cursor-pointer select-none flex items-center justify-between`
+                : "visual-study-type-card p-3 rounded-xl border border-slate-200 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-50/50 text-left transition-all duration-200 cursor-pointer select-none flex items-center justify-between group";
+
+            card.innerHTML = `
+                <div class="flex items-center gap-2.5">
+                    <span class="text-base">${tp.badge}</span>
+                    <div>
+                        <span class="block text-xs font-bold text-slate-900">${tp.title}</span>
+                        <span class="block text-[10px] text-slate-500 font-normal">${tp.desc}</span>
+                    </div>
+                </div>
+                <i class="fas fa-check-circle ${tp.checkColor} text-xs ${isSelected ? 'block' : 'hidden'} visual-study-type-check"></i>
+            `;
+
+            card.addEventListener("click", () => {
+                selectEl.value = tp.val;
+                selectEl.dispatchEvent(new Event("change"));
+                syncVisualStudyTypeState(selectEl, gridContainerEl);
+            });
+
+            gridContainerEl.appendChild(card);
+        });
+    }
+
+    /** Sincronizza lo stato visivo delle card Tipologia Studio */
+    function syncVisualStudyTypeState(selectEl, gridContainerEl) {
+        if (!selectEl || !gridContainerEl) return;
+        const currentVal = selectEl.value || "";
+
+        const typesMap = {
+            "": "border-2 border-slate-600 bg-slate-100 text-slate-900",
+            "Osservazionale": "border-2 border-sky-500 bg-sky-50/70 text-sky-950",
+            "Interventistico senza farmaco": "border-2 border-indigo-500 bg-indigo-50/70 text-indigo-950",
+            "Interventistico con farmaco": "border-2 border-emerald-600 bg-emerald-50/70 text-emerald-950"
+        };
+
+        gridContainerEl.querySelectorAll(".visual-study-type-card").forEach(card => {
+            const val = card.dataset.value;
+            const isSelected = val === currentVal;
+            const check = card.querySelector(".visual-study-type-check");
+            const activeStyle = typesMap[val] || typesMap[""];
+
+            if (isSelected) {
+                card.className = `visual-study-type-card p-3 rounded-xl ${activeStyle} font-semibold text-left transition-all duration-200 shadow-xs cursor-pointer select-none flex items-center justify-between`;
+                if (check) check.classList.remove("hidden");
+            } else {
+                card.className = "visual-study-type-card p-3 rounded-xl border border-slate-200 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-50/50 text-left transition-all duration-200 cursor-pointer select-none flex items-center justify-between group";
+                if (check) check.classList.add("hidden");
+            }
+        });
+    }
+
     /** Genera i chip interattivi per la Specifica Area Clinica (Sottotipo) */
     function renderVisualSubtypePills(selectEl, pillGridEl, isMultiple = false) {
         if (!selectEl || !pillGridEl) return;
@@ -1755,6 +1853,11 @@ document.addEventListener("DOMContentLoaded", () => {
     if (studyStatusSelect && studyStatusGrid) {
         renderVisualStudyStatusSelector(studyStatusSelect, studyStatusGrid);
         studyStatusSelect.addEventListener("change", () => syncVisualStudyStatusState(studyStatusSelect, studyStatusGrid));
+    }
+    const studyTypeGrid = document.getElementById("studyTypeCardGrid");
+    if (studyTypeSelect && studyTypeGrid) {
+        renderVisualStudyTypeSelector(studyTypeSelect, studyTypeGrid);
+        studyTypeSelect.addEventListener("change", () => syncVisualStudyTypeState(studyTypeSelect, studyTypeGrid));
     }
 
     if (clinicalAreaSelect) {
@@ -2043,6 +2146,7 @@ document.addEventListener("DOMContentLoaded", () => {
             resetFormEditMode();
             if (studyForm) studyForm.reset();
             if (studyStatusSelect && studyStatusGrid) syncVisualStudyStatusState(studyStatusSelect, studyStatusGrid);
+            if (studyTypeSelect && studyTypeGrid) syncVisualStudyTypeState(studyTypeSelect, studyTypeGrid);
             if (criteriaListDiv) { criteriaListDiv.innerHTML = ""; addCriteriaRow(); }
             if (studySpecificClinicalAreaContainer) studySpecificClinicalAreaContainer.classList.add("hidden");
             if (studyTreatmentLineContainer) studyTreatmentLineContainer.classList.add("hidden");
@@ -2186,6 +2290,7 @@ document.addEventListener("DOMContentLoaded", () => {
                   internal_notes: studyInternalNotesInput ? studyInternalNotesInput.value.trim() : "",
                   pi_contacts: studyPiContactsInput ? studyPiContactsInput.value.trim() : "",
                   status: studyStatusSelect ? (studyStatusSelect.value || null) : null,
+                  study_type: studyTypeSelect ? (studyTypeSelect.value || null) : null,
                   criteria,
                   arms,
                   events: importedEvents,
@@ -2232,6 +2337,8 @@ document.addEventListener("DOMContentLoaded", () => {
                 if (studyPiContactsInput) studyPiContactsInput.value = "";
                 if (studyStatusSelect) studyStatusSelect.value = "";
                 if (studyStatusSelect && studyStatusGrid) syncVisualStudyStatusState(studyStatusSelect, studyStatusGrid);
+                if (studyTypeSelect) studyTypeSelect.value = "";
+                if (studyTypeSelect && studyTypeGrid) syncVisualStudyTypeState(studyTypeSelect, studyTypeGrid);
                 studySpecificClinicalAreaContainer.classList.add("hidden");
                 studyTreatmentLineContainer.classList.add("hidden");
                 criteriaListDiv.innerHTML = "";
@@ -3829,6 +3936,14 @@ document.addEventListener("DOMContentLoaded", () => {
             ? `<span class="px-2 py-0.5 ml-1 text-[10px] font-semibold rounded-full bg-rose-50 text-rose-700 border border-rose-200">Arruolamento terminato</span>`
             : "";
 
+        const studyTypeBadge = study.study_type === "Osservazionale"
+            ? `<span class="px-2 py-0.5 ml-1 text-[10px] font-semibold rounded-full bg-sky-50 text-sky-700 border border-sky-200">👁️ Osservazionale</span>`
+            : study.study_type === "Interventistico senza farmaco"
+            ? `<span class="px-2 py-0.5 ml-1 text-[10px] font-semibold rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200">🩺 Interventistico senza farmaco</span>`
+            : study.study_type === "Interventistico con farmaco"
+            ? `<span class="px-2 py-0.5 ml-1 text-[10px] font-semibold rounded-full bg-teal-50 text-teal-700 border border-teal-200">💊 Interventistico con farmaco</span>`
+            : "";
+
         let furtherSpecificsBadge = "";
         const fs = study.further_specifics;
         if (fs && typeof fs === "object" && Object.keys(fs).length > 0) {
@@ -3850,7 +3965,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
         let content = `
             <div>
-                <div class="mb-1">${codeBadge}${statusBadge}<h4 class="inline font-bold text-dark-gray ml-1">${safeTitle}</h4></div>
+                <div class="mb-1">${codeBadge}${statusBadge}${studyTypeBadge}<h4 class="inline font-bold text-dark-gray ml-1">${safeTitle}</h4></div>
                 ${safeSubtitle ? `<p class="text-sm text-gray-600">${safeSubtitle}</p>` : ""}
                 ${furtherSpecificsBadge}
             </div>`;
@@ -3858,7 +3973,7 @@ document.addEventListener("DOMContentLoaded", () => {
             content = `
                 <div class="flex justify-between items-start">
                     <div>
-                        <div class="mb-1">${codeBadge}${statusBadge}<h4 class="inline font-bold text-dark-gray ml-1">${safeTitle}</h4></div>
+                        <div class="mb-1">${codeBadge}${statusBadge}${studyTypeBadge}<h4 class="inline font-bold text-dark-gray ml-1">${safeTitle}</h4></div>
                         ${safeSubtitle ? `<p class="text-sm text-gray-600">${safeSubtitle}</p>` : ""}
                         ${furtherSpecificsBadge}
                     </div>
@@ -4123,6 +4238,23 @@ document.addEventListener("DOMContentLoaded", () => {
                 fsContainer.classList.remove("hidden");
             } else if (fsContainer) {
                 fsContainer.classList.add("hidden");
+            }
+        }
+
+        // Tipologia dello studio
+        {
+            const stContainer = document.getElementById("modalStudyTypeContainer");
+            const stText = document.getElementById("modalStudyTypeText");
+            if (stContainer && stText) {
+                if (study.study_type) {
+                    const icon = study.study_type === "Osservazionale" ? "👁️"
+                        : study.study_type === "Interventistico senza farmaco" ? "🩺"
+                        : "💊";
+                    stText.textContent = `${icon} ${study.study_type}`;
+                    stContainer.classList.remove("hidden");
+                } else {
+                    stContainer.classList.add("hidden");
+                }
             }
         }
 
@@ -4531,6 +4663,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const mapClinicalArea = document.getElementById("mapClinicalArea");
     const mapSpecificAreaPills = document.getElementById("mapSpecificAreaPills");
     const mapSetting = document.getElementById("mapSetting");
+    const mapStudyType = document.getElementById("mapStudyType");
     const mapTitleFontSize = document.getElementById("mapTitleFontSize");
     const mapSubtitleFontSize = document.getElementById("mapSubtitleFontSize");
     const titleSizeVal = document.getElementById("titleSizeVal");
@@ -4674,6 +4807,9 @@ document.addEventListener("DOMContentLoaded", () => {
     if (mapSetting) {
         mapSetting.addEventListener("change", renderStudyMap);
     }
+    if (mapStudyType) {
+        mapStudyType.addEventListener("change", renderStudyMap);
+    }
 
     // Font size controls
     if (mapTitleFontSize) {
@@ -4697,6 +4833,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
         const selectedArea = mapClinicalArea.value;
         const selectedSetting = mapSetting.value;
+        const selectedStudyType = mapStudyType ? mapStudyType.value : "";
         
         const selectedSpecifics = _selectedMapSpecifics.filter(Boolean);
 
@@ -4726,6 +4863,10 @@ document.addEventListener("DOMContentLoaded", () => {
 
             if (selectedSetting) {
                 if (study.treatment_setting !== selectedSetting) return false;
+            }
+
+            if (selectedStudyType) {
+                if (study.study_type !== selectedStudyType) return false;
             }
 
             return true;
@@ -4922,7 +5063,8 @@ document.addEventListener("DOMContentLoaded", () => {
 
         const mapTitle = document.createElement("div");
         mapTitle.style.cssText = "font-size: 14px; font-weight: 800; color: #1e293b; display: flex; align-items: center; gap: 7px;";
-        mapTitle.innerHTML = `<span style="width: 3px; height: 14px; background: #10b981; border-radius: 2px; display: inline-block; flex-shrink:0;"></span> Mappa Studi — ${selectedArea}`;
+        const typeSuffix = selectedStudyType ? ` · ${escapeHtml(selectedStudyType)}` : "";
+        mapTitle.innerHTML = `<span style="width: 3px; height: 14px; background: #10b981; border-radius: 2px; display: inline-block; flex-shrink:0;"></span> Mappa Studi — ${escapeHtml(selectedArea)}${typeSuffix}`;
         topBar.appendChild(mapTitle);
 
         // Legenda con SVG per tratteggio (compatibile con html2canvas)
