@@ -269,7 +269,7 @@ app.get("/api/studies", async (_req, res) => {
       SELECT s.id, s.title, s.subtitle, s.study_code, s.clinical_areas, 
              s.specific_clinical_areas, s.further_specifics, s.treatment_setting,
              s.min_treatment_line, s.max_treatment_line, s.internal_notes,
-             s.pi_contacts, s.status, s.study_type, s.criteria, s.created_at, s.updated_at,
+             s.pi_contacts, s.status, s.study_type, s.criteria, s.created_at,
              s.study_schema_mime,
              (s.protocol_pdf IS NOT NULL) AS has_protocol_pdf,
              (s.study_schema IS NOT NULL) AS has_study_schema,
@@ -315,7 +315,6 @@ app.post("/api/studies", editAuthLimiter, requireEditAuth, async (req, res) => {
 
     // Validazione server-side
     if (!toStrOrNull(studyData.title)) {
-      client.release();
       return res.status(400).json({ error: "Il titolo dello studio è obbligatorio." });
     }
 
@@ -327,7 +326,6 @@ app.post("/api/studies", editAuthLimiter, requireEditAuth, async (req, res) => {
         [cleanCode, studyData.id || 0]
       );
       if (checkCode.rows.length > 0) {
-        client.release();
         return res.status(400).json({ 
           error: `Il codice studio "${cleanCode}" è già in uso su un altro studio.` 
         });
@@ -339,7 +337,6 @@ app.post("/api/studies", editAuthLimiter, requireEditAuth, async (req, res) => {
       (!Array.isArray(studyData.clinical_areas) ||
         !studyData.clinical_areas.every((a) => ALLOWED_CLINICAL_AREAS.includes(a)))
     ) {
-      client.release();
       return res.status(400).json({ error: "clinical_areas contiene valori non validi." });
     }
     if (
@@ -348,13 +345,11 @@ app.post("/api/studies", editAuthLimiter, requireEditAuth, async (req, res) => {
       studyData.treatment_setting !== "" &&
       !ALLOWED_TREATMENT_SETTINGS.includes(studyData.treatment_setting)
     ) {
-      client.release();
       return res.status(400).json({ error: "treatment_setting non valido." });
     }
     if (studyData.study_type !== undefined) {
       const cleanStudyType = toStrOrNull(studyData.study_type);
       if (cleanStudyType && !ALLOWED_STUDY_TYPES.includes(cleanStudyType)) {
-        client.release();
         return res.status(400).json({ error: "study_type non valido." });
       }
       studyData.study_type = cleanStudyType;
@@ -567,13 +562,11 @@ app.put("/api/studies/:id", editAuthLimiter, requireEditAuth, async (req, res) =
     // 1) verifica esistenza
     const existing = await client.query("SELECT id FROM studies WHERE id = $1", [id]);
     if (existing.rows.length === 0) {
-      client.release();
       return res.status(404).json({ error: "Studio non trovato" });
     }
 
     // 2) validazioni
     if (rawStudyData.title !== undefined && !toStrOrNull(rawStudyData.title)) {
-      client.release();
       return res.status(400).json({ error: "Il titolo dello studio è obbligatorio." });
     }
 
@@ -584,7 +577,6 @@ app.put("/api/studies/:id", editAuthLimiter, requireEditAuth, async (req, res) =
         [study_code, id]
       );
       if (dupCheck.rows.length > 0) {
-        client.release();
         return res.status(400).json({ error: "Codice studio già esistente." });
       }
     }
@@ -595,7 +587,6 @@ app.put("/api/studies/:id", editAuthLimiter, requireEditAuth, async (req, res) =
     if (studyData.study_type !== undefined) {
       const cleanStudyType = toStrOrNull(studyData.study_type);
       if (cleanStudyType && !ALLOWED_STUDY_TYPES.includes(cleanStudyType)) {
-        client.release();
         return res.status(400).json({ error: "study_type non valido." });
       }
       studyData.study_type = cleanStudyType;
@@ -903,8 +894,11 @@ async function compressPdf(base64data) {
   try {
     const pure = base64data.replace(/^data:[^;]+;base64,/, "");
     const buf = Buffer.from(pure, "base64");
-    const pdfDoc = await PDFDocument.load(buf, { ignoreEncryption: true });
+    // Conserva i byte dei documenti firmati.
+    if (/\/ByteRange\s*\[/.test(buf.toString("latin1"))) return base64data;
+    const pdfDoc = await PDFDocument.load(buf);
     const compressed = await pdfDoc.save({ useObjectStreams: true, addDefaultPage: false });
+    if (compressed.length >= buf.length) return base64data;
     return "data:application/pdf;base64," + Buffer.from(compressed).toString("base64");
   } catch (e) {
     console.warn("PDF compress fallback (originale conservato):", e.message);

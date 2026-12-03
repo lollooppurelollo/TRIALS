@@ -1,0 +1,17 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {normalize,digest,eventIdentity,mergeStudy,validateImport} from './study-import.js';
+const sample=()=>({source_key:'test-study',study:{title:'Study',status:null,criteria:[]},sources:[{name:'protocol.pdf',sha256:'a'.repeat(64)}],arms:[],events:[],attachments:[]});
+test('identità normalizza maiuscole, accenti e separatori',()=>assert.equal(normalize('ASCENT-05 '),normalize('ascent 05')));
+test('conserva i valori locali e segnala le differenze',()=>{const r=mergeStudy({title:'locale',status:'attivo',criteria:[{text:'locale'}]},{title:'fonte',status:null,criteria:[{text:'fonte'}],pi_contacts:'PI'});assert.deepEqual(r.patch,{pi_contacts:'PI'});assert.equal(r.conflicts.length,2);});
+test('mantiene lo zero e non trasforma gli assenti in zero',()=>{const r=mergeStudy({min_treatment_line:0},{min_treatment_line:1,max_treatment_line:null});assert.deepEqual(r.patch,{});assert.equal(r.conflicts.length,1);});
+test('impronta indipendente dall’ordine delle proprietà',()=>assert.equal(digest({a:1,b:2}),digest({b:2,a:1})));
+test('evento dipende da giorno, bracci, note e indicazioni',()=>{const ev={title:'Visita',at_day:0,arm_codes:['B','A'],one_shot:true};assert.equal(eventIdentity(ev),eventIdentity({...ev,arm_codes:['A','B']}));assert.notEqual(eventIdentity(ev),eventIdentity({...ev,at_day:1}));assert.notEqual(eventIdentity(ev),eventIdentity({...ev,notes:'eccezione'}));});
+test('accetta stato sconosciuto vuoto',()=>assert.doesNotThrow(()=>validateImport(sample())));
+test('rifiuta nomi colonna arbitrari',()=>{const s=sample();s.study['title); DROP TABLE studies;--']='x';assert.throws(()=>validateImport(s),/Campo non consentito/);});
+test('rifiuta hash allegato diverso dai byte',()=>{const s=sample();s.attachments=[{name:'a.txt',mime:'text/plain',data:'data:text/plain;base64,YQ==',sha256:'a'.repeat(64)}];assert.throws(()=>validateImport(s),/Hash allegato/);});
+test('rifiuta timeline senza tempo documentato',()=>{const s=sample();s.events=[{event_type:'custom',title:'Visita',arm_codes:['ALL'],one_shot:true,at_day:null}];assert.throws(()=>validateImport(s),/Temporizzazione/);});
+test('mantiene mesi e condizioni in forma descrittiva senza inventare giorni',()=>{const s=sample();s.events=[{event_type:'custom',title:'Controllo trimestrale',arm_codes:['ALL'],one_shot:true,at_day:null,indications:'Programmazione dal protocollo: ogni tre mesi di calendario',notes:'Il controllo segue mesi di calendario.'}];assert.doesNotThrow(()=>validateImport(s));});
+test('rifiuta giorno zero nella convenzione 1-based del sito',()=>{const s=sample();s.events=[{event_type:'custom',title:'Visita',arm_codes:['ALL'],one_shot:true,at_day:0}];assert.throws(()=>validateImport(s),/Temporizzazione/);});
+test('rifiuta bracci di evento inesistenti',()=>{const s=sample();s.events=[{event_type:'custom',title:'Visita',arm_codes:['B'],one_shot:true,at_day:0}];assert.throws(()=>validateImport(s),/Braccio/);});
+test('rifiuta ricorrenze con fine prima dell’inizio',()=>{const s=sample();s.events=[{event_type:'custom',title:'Visita',arm_codes:['ALL'],one_shot:false,start_day:28,repeat_every_days:7,stop_day:0}];assert.throws(()=>validateImport(s),/Fine evento/);});

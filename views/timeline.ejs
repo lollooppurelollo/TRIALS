@@ -1129,7 +1129,7 @@
 
     if (ev.one_shot) {
       const d = ev.at_day;
-      if (d == null) return "Evento singolo";
+      if (d == null) return "Tempi e condizioni descritti nelle note";
       if (d === -2) return `Fase: Arruolamento${winText}`;
       if (d === -1) return `Fase: Randomizzazione${winText}`;
       const w = Math.ceil(d / 7);            // settimana 1-based (es. giorno 1-7 = sett 1)
@@ -1177,7 +1177,7 @@
             : ""
           }
         </div>
-        ${ev.notes ? `<div class="mt-1 text-sm text-gray-700">${escapeHtml(ev.notes)}</div>` : ""}
+        ${ev.notes ? `<div class="mt-1 text-sm text-gray-700 whitespace-pre-wrap">${escapeHtml(ev.notes)}</div>` : ""}
         ${ev.indications ? `<div class="mt-1 text-xs text-gray-500"><strong>Indicazioni:</strong> ${escapeHtml(ev.indications)}</div>` : ""}
       `;
       tlEventsList.appendChild(card);
