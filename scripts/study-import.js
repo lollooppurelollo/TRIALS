@@ -39,10 +39,12 @@ export function validateImport(body) {
     if (!file.name || !file.mime || !/^data:[^;]+;base64,[A-Za-z0-9+/=\r\n]+$/.test(file.data || '')) throw new Error('Allegato non valido');
     const bytes=Buffer.from(file.data.split(',')[1], 'base64');
     if (file.sha256 !== createHash('sha256').update(bytes).digest('hex')) throw new Error('Hash allegato non corrispondente');
-    if (file.field && file.field !== 'protocol_pdf') throw new Error('Campo allegato non valido');
+    if (file.field && !['protocol_pdf','study_schema'].includes(file.field)) throw new Error('Campo allegato non valido');
     if (file.field === 'protocol_pdf' && file.mime !== 'application/pdf') throw new Error('Il protocollo deve essere PDF');
   }
   if (body.attachments.filter(f=>f.field === 'protocol_pdf').length > 1) throw new Error('Più protocolli principali');
+  if (body.attachments.filter(f=>f.field === 'study_schema').length > 1) throw new Error('Più schemi principali');
+  if (new Set(body.attachments.map(f=>normalize(f.name))).size!==body.attachments.length) throw new Error('Nomi allegati duplicati');
 }
 
 // Non sovrascrive i valori locali. Le differenze restano nel rapporto di conflitto.

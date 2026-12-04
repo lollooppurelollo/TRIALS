@@ -47,13 +47,13 @@ async function verify(record,id,expectation){
   for(const arm of expectation.arms) if(!study.arms.some(a=>a.arm_code===arm.arm_code&&a.arm_label===arm.arm_label))errors.push(`Braccio mancante: ${arm.arm_code}`);
   for(const ev of expectation.events) if(!events.some(e=>eventIdentity(e)===eventIdentity(ev)))errors.push(`Evento mancante/diverso: ${ev.title}`);
   for(const file of record.attachments||[]){
-    const all=[...(study.extra_files||[]),...(study.protocol_pdf?[{data:study.protocol_pdf}]:[])];
-    const found=(file.field==='protocol_pdf'&&!!study.protocol_pdf)||all.some(f=>f.data&&(sha(bytes(f.data))===file.sha256||f.name===file.name));
+    const all=[...(study.extra_files||[]),...(study.protocol_pdf?[{data:study.protocol_pdf}]:[]),...(study.study_schema?[{data:study.study_schema}]:[])];
+    const found=(file.field==='protocol_pdf'&&!!study.protocol_pdf)||(file.field==='study_schema'&&!!study.study_schema)||all.some(f=>f.data&&(sha(bytes(f.data))===file.sha256||f.name===file.name));
     if(!found)errors.push(`Allegato mancante: ${file.name}`);
   }
   await save(record.source_key+'-saved',{study,events});
   if(errors.length)throw new Error('Verifica fallita: '+errors.join('; '));
-  return {id,fields:Object.keys(expectation.fields).length,arms:study.arms.length,events:events.length,attachments:(study.extra_files||[]).length+(study.protocol_pdf?1:0)};
+  return {id,fields:Object.keys(expectation.fields).length,arms:study.arms.length,events:events.length,attachments:(study.extra_files||[]).length+(study.protocol_pdf?1:0)+(study.study_schema?1:0)};
 }
 try {
   const bundle=JSON.parse(await fs.readFile(input,'utf8'));
@@ -105,7 +105,7 @@ try {
     if(!existing){
       if(old?.phase==='creating')throw new Error(`${record.source_key}: esito POST incerto, controllare il sito prima di riprovare`);
       const payload={...study,internal_notes:notes,arms:record.arms,events:record.events,extra_files:[]};
-      for(const file of record.attachments){if(file.field==='protocol_pdf')payload.protocol_pdf=file.data;else payload.extra_files.push({name:file.name,mime:file.mime,data:file.data});}
+      for(const file of record.attachments){if(file.field==='protocol_pdf')payload.protocol_pdf=file.data;else if(file.field==='study_schema'){payload.study_schema=file.data;payload.study_schema_mime=file.mime;}else payload.extra_files.push({name:file.name,mime:file.mime,data:file.data});}
       if(Buffer.byteLength(JSON.stringify(payload))>48*1024*1024)throw new Error('Payload oltre il limite di 48 MiB');
       state.phase='creating';await save(record.source_key,state);
       const created=await request('POST','/api/studies',payload);
@@ -127,9 +127,11 @@ try {
       if(Object.keys(patch).length||safeArms.length)await request('PUT',`/api/studies/${existing.id}`,{...patch,...(safeArms.length?{arms}: {})});
       let saved=await request('GET',`/api/studies/${existing.id}`);
       for(const file of record.attachments){
-        const all=[...(saved.extra_files||[]),...(saved.protocol_pdf?[{data:saved.protocol_pdf}]:[])];
+        const all=[...(saved.extra_files||[]),...(saved.protocol_pdf?[{data:saved.protocol_pdf}]:[]),...(saved.study_schema?[{data:saved.study_schema}]:[])];
         if(all.some(f=>f.name===file.name||f.data&&sha(bytes(f.data))===file.sha256))continue;
+        if(file.field&&saved[file.field]){conflicts.push({field:file.field,proposed_file:file.name,reason:'Allegato locale già presente: conservato senza aggiungere una copia.'});continue;}
         if(file.field==='protocol_pdf'&&!saved.protocol_pdf)await request('PATCH',`/api/studies/${existing.id}/files`,{field:'protocol_pdf',data:file.data,mime:file.mime,name:file.name});
+        else if(file.field==='study_schema'&&!saved.study_schema)await request('PATCH',`/api/studies/${existing.id}/files`,{field:'study_schema',data:file.data,mime:file.mime,name:file.name});
         else await request('PUT',`/api/studies/${existing.id}`,{extra_files:[...(saved.extra_files||[]),{name:file.name,mime:file.mime,data:file.data}]});
         saved=await request('GET',`/api/studies/${existing.id}`);
       }
