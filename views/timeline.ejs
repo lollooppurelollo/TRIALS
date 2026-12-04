@@ -85,7 +85,7 @@
     .daynum{font-size:.8rem; color:#9ca3af; font-weight:600}
 
     /* card evento a destra */
-    .event-card{border:1px solid #e5e7eb; border-left-width:8px; border-radius:.75rem; background:#fff; padding:.75rem 1rem}
+    .event-card{font-size:.82rem;line-height:1.4;overflow-wrap:anywhere;border:1px solid #e5e7eb; border-left-width:8px; border-radius:.75rem; background:#fff; padding:.75rem 1rem}
     .event-left-oncological_visit{border-left-color:var(--color-dark-sage)}
     .event-left-blood_test{border-left-color:var(--color-light-red)}
     .event-left-radiology{border-left-color:var(--color-blue)}
@@ -166,13 +166,13 @@
 
     <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
       <div>
-        <label class="block text-sm font-medium text-slate-700">Settimane totali</label>
-        <input id="tlTotalWeeks" type="number" min="4" max="504" value="120" disabled
+        <label for="tlTotalWeeks" class="block text-sm font-medium text-slate-700">Settimane visibili</label>
+        <input id="tlTotalWeeks" type="number" min="4" max="1044" value="120"
                class="mt-1 p-2 w-full border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-400 bg-white text-slate-900">
       </div>
 
       <div>
-        <label class="block text-sm font-medium text-slate-700">Settimane per ciclo</label>
+        <label for="tlCycleWeeks" class="block text-sm font-medium text-slate-700">Settimane per ciclo / blocco</label>
         <input id="tlCycleWeeks" type="number" min="1" max="12" value="4" disabled
                class="mt-1 p-2 w-full border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-400 bg-white text-slate-900">
       </div>
@@ -233,6 +233,7 @@
         </div>
       </div>
 
+      <p id="tlRangeSummary" class="mb-3 text-sm text-slate-600" role="status"></p>
       <div id="tlTimeline" class="space-y-4"></div>
     </section>
 
@@ -448,6 +449,7 @@
       </div>
     </div>
   </div>
+<script src="/js/timeline-schedule.js"></script>
 <script>
 (() => {
   const STUDY_ID = "<%= typeof studyId !== 'undefined' ? studyId : '' %>";
@@ -901,6 +903,7 @@
   let _editingEvent = null; // se non null → siamo in modifica (DELETE+POST)
   let _cycleWeeksDb = null; // valore cycle_weeks letto dal DB
   let _totalWeeksDb = null;
+  let _durationSummary = "";
   let _overrides = [];
   let _pendingImportRaw = null;
   let _pendingOverrideSave = null; // { event_id, day_index, billing }
@@ -938,7 +941,7 @@
 
       // 🔒 blocca i campi fuori dalla modalità modifica
       tlCycleWeeks.disabled = true;
-      tlTotalWeeks.disabled = true;
+      tlTotalWeeks.disabled = false;
       if (tlCostCenter) tlCostCenter.disabled = true;
       if (tlSaveCostCenterBtn){
         tlSaveCostCenterBtn.disabled = true;
@@ -1158,7 +1161,7 @@
         <div class="flex justify-between gap-3">
           <div>
              <div class="flex items-center gap-2">
-              <div class="font-bold text-dark-gray">${escapeHtml(eventTitle(ev))}</div>
+              <div class="font-semibold text-sm text-dark-gray">${escapeHtml(eventTitle(ev))}</div>
               ${
                 ev.billing
                   ? `<span class="text-[10px] px-2 py-[2px] rounded-full border border-gray-300 text-gray-700 bg-white">${escapeHtml(ev.billing)}</span>`
@@ -1166,7 +1169,7 @@
               }
             </div>
 
-            <div class="text-sm text-gray-600">${formatSummary(ev)}</div>
+            <div class="text-xs text-gray-600 mt-1">${formatSummary(ev)}</div>
           </div>
           ${
             _editMode
@@ -1177,66 +1180,27 @@
             : ""
           }
         </div>
-        ${ev.notes ? `<div class="mt-1 text-sm text-gray-700 whitespace-pre-wrap">${escapeHtml(ev.notes)}</div>` : ""}
+        ${ev.notes ? `<div class="mt-2 text-[13px] leading-relaxed text-gray-700 whitespace-pre-line">${escapeHtml(ev.notes)}</div>` : ""}
         ${ev.indications ? `<div class="mt-1 text-xs text-gray-500"><strong>Indicazioni:</strong> ${escapeHtml(ev.indications)}</div>` : ""}
       `;
       tlEventsList.appendChild(card);
     });
   }
 
-  function makeSchedule(events, totalWeeks){
-    const totalDays = totalWeeks*7;
-
-    // dayIndex -> array di { ev, occDay, occKey, kind: "main"|"win" }
-    const byDay = new Map();
-    const windows = new Map();
-
-    const push = (map, key, value) => {
-      if (key < -2 || key >= totalDays) return;
-      const arr = map.get(key) || [];
-      arr.push(value);
-      map.set(key, arr);
-    };
-
-    events.forEach(ev => {
-      const winBefore = parseInt(ev.window_before_days ?? ev.window_days ?? 0, 10) || 0;
-      const winAfter  = parseInt(ev.window_after_days  ?? ev.window_days ?? 0, 10) || 0;
-
-      const addOccurrence = (occDay) => {
-        const occKey = `${ev.id}:${occDay}`;
-
-        // main day
-        push(byDay, occDay, { ev, occDay, occKey, kind: "main" });
-
-        // window days linked to this specific occurrence
-        for (let k = 1; k <= winBefore; k++) push(windows, occDay - k, { ev, occDay, occKey, kind: "win" });
-        for (let k = 1; k <= winAfter;  k++) push(windows, occDay + k, { ev, occDay, occKey, kind: "win" });
-      };
-
-      if (ev.one_shot) {
-        const d = Number.isInteger(ev.at_day) ? ev.at_day : null;
-        // DB è 1-based: converti a 0-based per la griglia interna (valori negativi invariati)
-        if (d != null) addOccurrence(d >= 1 ? d - 1 : d);
-      } else {
-        // DB è 1-based: converti a 0-based per la griglia interna
-        const startDay = Number.isInteger(ev.start_day) ? ev.start_day - 1 : 0;
-        const stopDay  = Number.isInteger(ev.stop_day)  ? ev.stop_day  - 1 : (totalDays - 1);
-        const step = Math.max(1, parseInt(ev.repeat_every_days || 1, 10));
-
-        for (let d = startDay; d <= stopDay; d += step) addOccurrence(d);
-      }
-    });
-
-    return { byDay, windows };
-  }
-
+  const { makeSchedule, resolveWeeks, MAX_WEEKS } = globalThis.TrialsTimelineSchedule;
 
   function renderTimeline() {
-    const total = Math.max(1, parseInt(tlTotalWeeks.value || "24", 10));
+    const total = resolveWeeks(Number.parseInt(tlTotalWeeks.value, 10), _events);
+    tlTotalWeeks.value = String(total);
+    tlTotalWeeks.max = String(Math.max(MAX_WEEKS, total));
+    const summary = document.getElementById("tlRangeSummary");
+    if (summary) summary.textContent = `Settimane 1–${total}. ${_durationSummary || "Le ricorrenze senza termine fisso proseguono nella vista; la fine clinica segue il protocollo."} Le scadenze relative o di calendario sono descritte nel piano eventi.`;
     const cycleWeeks = Math.max(1, parseInt(tlCycleWeeks.value || "4", 10));
     const visibleEvents = _events.filter(eventVisibleForArm);
     const {byDay, windows} = makeSchedule(visibleEvents, total);
 
+    const invalidZero = _events.filter(ev => ev.at_day === 0 || ev.start_day === 0).length;
+    if (summary && invalidZero) summary.textContent += ` Attenzione: ${invalidZero} eventi preesistenti usano il giorno 0 e richiedono verifica; i dati originali sono conservati.`;
     tlTimeline.innerHTML = "";
     const colorByType = (t) => ({
       oncological_visit: "var(--color-dark-sage)",
@@ -1358,7 +1322,7 @@
 
       const header = document.createElement("div");
       header.className = "px-4 py-2 bg-gray-50 rounded-t-lg";
-      header.innerHTML = `<div class="font-semibold">Ciclo ${cycleIdx} (settimane ${startW + 1}–${endW + 1})</div>`;
+      header.innerHTML = `<div class="font-semibold">${Number.isInteger(_cycleWeeksDb) ? `Ciclo ${cycleIdx} (settimane ${startW + 1}–${endW + 1})` : `Settimane ${startW + 1}–${endW + 1}`}</div>`;
       block.appendChild(header);
 
       const body = document.createElement("div");
@@ -1524,6 +1488,7 @@
     }
 
     const study = await res.json();
+    _durationSummary = (study.internal_notes || "").split("\n").find(line => line.startsWith("Durata del calendario verificata:"))?.replace("Durata del calendario verificata:", "").trim() || "";
     if (study && tlCostCenter) {
       tlCostCenter.value = study.cost_center || "";
     }
@@ -1798,6 +1763,17 @@
         evWindowAfterR.value  = wa ?? "";
       }
     }
+  });
+
+  tlTotalWeeks.addEventListener("change", () => {
+    const value = Number(tlTotalWeeks.value);
+    if (!Number.isInteger(value) || value < 4 || value > Number(tlTotalWeeks.max)) {
+      tlTotalWeeks.setCustomValidity(`Inserisci un numero intero fra 4 e ${tlTotalWeeks.max}.`);
+      tlTotalWeeks.reportValidity();
+      return;
+    }
+    tlTotalWeeks.setCustomValidity("");
+    renderTimeline();
   });
 
   tlCycleWeeks.addEventListener("change", async () => {

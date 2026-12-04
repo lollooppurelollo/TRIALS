@@ -494,7 +494,7 @@ app.patch("/api/studies/:id", editAuthLimiter, requireEditAuth, async (req, res)
     }
     if (
       bodyHasTotal && total_weeks !== null &&
-      (!Number.isInteger(total_weeks) || total_weeks < 4 || total_weeks > 104)
+      (!Number.isInteger(total_weeks) || total_weeks < 4 || total_weeks > 1044)
     ) {
       return res.status(400).json({ error: "total_weeks non valido" });
     }

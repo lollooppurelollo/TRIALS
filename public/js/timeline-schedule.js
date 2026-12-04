@@ -1,0 +1,53 @@
+(function (root) {
+  'use strict';
+  const MAX_WEEKS = 1044;
+  const positive = n => Number.isInteger(n) && n > 0;
+  const margin = (event, side) => Math.max(0, Number.parseInt(event[side] ?? event.window_days ?? 0, 10) || 0);
+  function lastScheduledDay(event) {
+    if (event.one_shot) return positive(event.at_day) ? event.at_day : null;
+    if (!positive(event.start_day) || !positive(event.repeat_every_days)) return null;
+    if (!Number.isInteger(event.stop_day)) return event.start_day;
+    if (event.stop_day < event.start_day) return null;
+    return event.start_day + Math.floor((event.stop_day - event.start_day) / event.repeat_every_days) * event.repeat_every_days;
+  }
+  function requiredWeeks(events) {
+    let last = 0;
+    for (const event of events) {
+      const end = lastScheduledDay(event);
+      if (end !== null) last = Math.max(last, end + margin(event, 'window_after_days'));
+    }
+    return Math.max(4, Math.ceil(last / 7));
+  }
+  function resolveWeeks(configured, events, fallback = 120) {
+    return Math.max(4, positive(configured) ? configured : fallback, requiredWeeks(events));
+  }
+  function weekForDay(day) {
+    return positive(day) ? Math.floor((day - 1) / 7) + 1 : null;
+  }
+  function makeSchedule(events, totalWeeks) {
+    const totalDays = totalWeeks * 7, byDay = new Map(), windows = new Map();
+    const push = (map, key, value) => {
+      if (key < -2 || key >= totalDays) return;
+      const items = map.get(key) || []; items.push(value); map.set(key, items);
+    };
+    for (const ev of events) {
+      const before = margin(ev, 'window_before_days'), after = margin(ev, 'window_after_days');
+      const add = day => {
+        const occKey = `${ev.id}:${day}`;
+        push(byDay, day, {ev, occDay: day, occKey, kind:'main'});
+        for (let k=1; k<=before; k++) push(windows,day-k,{ev,occDay:day,occKey,kind:'win'});
+        for (let k=1; k<=after; k++) push(windows,day+k,{ev,occDay:day,occKey,kind:'win'});
+      };
+      if (ev.one_shot) {
+        if (Number.isInteger(ev.at_day) && ev.at_day !== 0 && ev.at_day >= -2) add(ev.at_day>0 ? ev.at_day-1 : ev.at_day);
+      } else if (positive(ev.start_day) && positive(ev.repeat_every_days)) {
+        const end = Number.isInteger(ev.stop_day) ? ev.stop_day-1 : totalDays-1;
+        // Include la finestra che entra nell'ultima settimana; non itera oltre la vista.
+        const final = Math.min(end,totalDays-1+before);
+        for (let day=ev.start_day-1; day<=final; day+=ev.repeat_every_days) add(day);
+      }
+    }
+    return {byDay,windows};
+  }
+  root.TrialsTimelineSchedule = Object.freeze({MAX_WEEKS,lastScheduledDay,requiredWeeks,resolveWeeks,weekForDay,makeSchedule});
+})(globalThis);
