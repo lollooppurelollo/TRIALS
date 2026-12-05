@@ -12,7 +12,7 @@ const FIELDS = new Set(['title','subtitle','study_code','clinical_areas','specif
 const STATUSES = new Set(['attivo','in_attivazione','arruolamento_terminato']);
 const TYPES = new Set(['Osservazionale','Interventistico senza farmaco','Interventistico con farmaco']);
 const EVENT_FIELDS = ['event_type','title','notes','indications','billing','arm_codes','one_shot','at_day','repeat_every_days','start_day','stop_day','window_before_days','window_after_days','window_days'];
-export const eventIdentity = event => digest(Object.fromEntries(EVENT_FIELDS.map(k => [k, k === 'arm_codes' ? [...(event[k] || ['ALL'])].sort() : event[k] ?? null])));
+export const eventIdentity = event => digest(Object.fromEntries(EVENT_FIELDS.map(k => [k, k === 'arm_codes' ? [...(event[k] || ['ALL'])].sort() : ['notes','indications','billing'].includes(k) && typeof event[k]==='string' && !event[k].trim() ? null : event[k] ?? null])));
 
 export function validateImport(body) {
   if (!body || typeof body !== 'object') throw new Error('Payload richiesto');

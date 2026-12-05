@@ -70,6 +70,12 @@ try{
    }
    const newAmbiguities=r.ambiguities.filter(a=>!study.internal_notes?.includes(a));
    if(newAmbiguities.length)patch.internal_notes=[study.internal_notes,...newAmbiguities.map(a=>'DA VERIFICARE: '+a)].filter(Boolean).join('\n');
+   if(r.duration_summary){
+    const prefix='Durata del calendario verificata: ',text=patch.internal_notes??study.internal_notes??'';
+    const lines=text.split('\n'),existing=lines.find(line=>line.startsWith(prefix));
+    if(existing&&existing!==prefix+before.duration_summary&&existing!==prefix+r.duration_summary)throw Error('Nota locale sulla durata modificata: revisione sospesa');
+    patch.internal_notes=[...lines.filter(line=>!line.startsWith(prefix)),prefix+r.duration_summary].join('\n');
+   }
    if(Object.keys(patch).length)actions.push({method:'PUT',route:'/api/studies/'+state.id,body:patch,study_before:digest(study),study_fields:Object.keys(patch)});
    for(const file of expanded.attachments.filter(f=>f.field)){
     if(patch[file.field])continue;

@@ -8,6 +8,7 @@ import path from "path";
 import { fileURLToPath } from "url";
 import { PDFDocument } from "pdf-lib";
 import sharp from "sharp";
+import { normalizeWeekSettings } from "./lib/study-weeks.js";
 
 dotenv.config();
 
@@ -347,6 +348,10 @@ app.post("/api/studies", editAuthLimiter, requireEditAuth, async (req, res) => {
     ) {
       return res.status(400).json({ error: "treatment_setting non valido." });
     }
+    const weeks = normalizeWeekSettings(studyData);
+    if (weeks.error) return res.status(400).json({ error: weeks.error });
+    Object.assign(studyData, weeks.settings);
+
     if (studyData.study_type !== undefined) {
       const cleanStudyType = toStrOrNull(studyData.study_type);
       if (cleanStudyType && !ALLOWED_STUDY_TYPES.includes(cleanStudyType)) {
@@ -464,8 +469,9 @@ app.patch("/api/studies/:id", editAuthLimiter, requireEditAuth, async (req, res)
   try {
     const id = req.params.id;
 
-    const cycle_weeks = toIntOrNull(req.body.cycle_weeks);
-    const total_weeks = toIntOrNull(req.body.total_weeks);
+    const weeks = normalizeWeekSettings(req.body);
+    if (weeks.error) return res.status(400).json({ error: weeks.error });
+    const { cycle_weeks, total_weeks } = weeks.settings;
     const cost_center = toStrOrNull(req.body.cost_center);
     const study_code = toStrOrNull(req.body.study_code);
     const internal_notes = toStrOrNull(req.body.internal_notes);
@@ -486,18 +492,7 @@ app.patch("/api/studies/:id", editAuthLimiter, requireEditAuth, async (req, res)
     }
 
     // validazioni
-    if (
-      bodyHasCycle && cycle_weeks !== null &&
-      (!Number.isInteger(cycle_weeks) || cycle_weeks < 1 || cycle_weeks > 12)
-    ) {
-      return res.status(400).json({ error: "cycle_weeks non valido" });
-    }
-    if (
-      bodyHasTotal && total_weeks !== null &&
-      (!Number.isInteger(total_weeks) || total_weeks < 4 || total_weeks > 1044)
-    ) {
-      return res.status(400).json({ error: "total_weeks non valido" });
-    }
+
     if (bodyHasStatus && status && !ALLOWED_STUDY_STATUSES.includes(status)) {
       return res.status(400).json({ error: "status non valido (usa: in_attivazione, attivo, arruolamento_terminato)" });
     }
@@ -583,6 +578,10 @@ app.put("/api/studies/:id", editAuthLimiter, requireEditAuth, async (req, res) =
 
     // Gestione file: aggiorna solo se un nuovo file è stato inviato
     const studyData = { ...rawStudyData };
+
+    const weeks = normalizeWeekSettings(studyData);
+    if (weeks.error) return res.status(400).json({ error: weeks.error });
+    Object.assign(studyData, weeks.settings);
 
     if (studyData.study_type !== undefined) {
       const cleanStudyType = toStrOrNull(studyData.study_type);

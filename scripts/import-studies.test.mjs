@@ -7,6 +7,7 @@ test('conserva i valori locali e segnala le differenze',()=>{const r=mergeStudy(
 test('mantiene lo zero e non trasforma gli assenti in zero',()=>{const r=mergeStudy({min_treatment_line:0},{min_treatment_line:1,max_treatment_line:null});assert.deepEqual(r.patch,{});assert.equal(r.conflicts.length,1);});
 test('impronta indipendente dall’ordine delle proprietà',()=>assert.equal(digest({a:1,b:2}),digest({b:2,a:1})));
 test('evento dipende da giorno, bracci, note e indicazioni',()=>{const ev={title:'Visita',at_day:0,arm_codes:['B','A'],one_shot:true};assert.equal(eventIdentity(ev),eventIdentity({...ev,arm_codes:['A','B']}));assert.notEqual(eventIdentity(ev),eventIdentity({...ev,at_day:1}));assert.notEqual(eventIdentity(ev),eventIdentity({...ev,notes:'eccezione'}));});
+test('testi facoltativi vuoti corrispondono ai null normalizzati dal server',()=>assert.equal(eventIdentity({title:'Visita',notes:'',indications:' ',billing:''}),eventIdentity({title:'Visita',notes:null,indications:null,billing:null})));
 test('accetta stato sconosciuto vuoto',()=>assert.doesNotThrow(()=>validateImport(sample())));
 test('rifiuta nomi colonna arbitrari',()=>{const s=sample();s.study['title); DROP TABLE studies;--']='x';assert.throws(()=>validateImport(s),/Campo non consentito/);});
 test('rifiuta hash allegato diverso dai byte',()=>{const s=sample();s.attachments=[{name:'a.txt',mime:'text/plain',data:'data:text/plain;base64,YQ==',sha256:'a'.repeat(64)}];assert.throws(()=>validateImport(s),/Hash allegato/);});

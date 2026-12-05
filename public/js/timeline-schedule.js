@@ -1,7 +1,6 @@
 (function (root) {
   'use strict';
-  const MAX_WEEKS = 1044;
-  const positive = n => Number.isInteger(n) && n > 0;
+  const positive = n => Number.isSafeInteger(n) && n > 0;
   const margin = (event, side) => Math.max(0, Number.parseInt(event[side] ?? event.window_days ?? 0, 10) || 0);
   function lastScheduledDay(event) {
     if (event.one_shot) return positive(event.at_day) ? event.at_day : null;
@@ -16,10 +15,22 @@
       const end = lastScheduledDay(event);
       if (end !== null) last = Math.max(last, end + margin(event, 'window_after_days'));
     }
-    return Math.max(4, Math.ceil(last / 7));
+    return Math.max(1, Math.ceil(last / 7));
   }
   function resolveWeeks(configured, events, fallback = 120) {
-    return Math.max(4, positive(configured) ? configured : fallback, requiredWeeks(events));
+    return Math.max(1, positive(configured) ? configured : fallback, requiredWeeks(events));
+  }
+  function planTimelineView(storedWeeks, events, requestedWeeks = null) {
+    const sourceDuration = positive(storedWeeks);
+    const numericSchedule = events.some(event => lastScheduledDay(event) !== null);
+    const openEnded = events.some(event => !event.one_shot && positive(event.start_day) && positive(event.repeat_every_days) && event.stop_day == null);
+    const configured = positive(requestedWeeks) ? requestedWeeks : sourceDuration ? storedWeeks : null;
+    return {
+      hasGrid: configured !== null || numericSchedule,
+      weeks: resolveWeeks(configured, events, openEnded ? 120 : requiredWeeks(events)),
+      sourceDuration,
+      openEnded,
+    };
   }
   function weekForDay(day) {
     return positive(day) ? Math.floor((day - 1) / 7) + 1 : null;
@@ -49,5 +60,5 @@
     }
     return {byDay,windows};
   }
-  root.TrialsTimelineSchedule = Object.freeze({MAX_WEEKS,lastScheduledDay,requiredWeeks,resolveWeeks,weekForDay,makeSchedule});
+  root.TrialsTimelineSchedule = Object.freeze({lastScheduledDay,requiredWeeks,resolveWeeks,planTimelineView,weekForDay,makeSchedule});
 })(globalThis);

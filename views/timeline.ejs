@@ -167,13 +167,13 @@
     <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
       <div>
         <label for="tlTotalWeeks" class="block text-sm font-medium text-slate-700">Settimane visibili</label>
-        <input id="tlTotalWeeks" type="number" min="4" max="1044" value="120"
+        <input id="tlTotalWeeks" type="number" min="1" placeholder="Non specificata"
                class="mt-1 p-2 w-full border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-400 bg-white text-slate-900">
       </div>
 
       <div>
         <label for="tlCycleWeeks" class="block text-sm font-medium text-slate-700">Settimane per ciclo / blocco</label>
-        <input id="tlCycleWeeks" type="number" min="1" max="12" value="4" disabled
+        <input id="tlCycleWeeks" type="number" min="1" placeholder="Non specificato" disabled
                class="mt-1 p-2 w-full border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-400 bg-white text-slate-900">
       </div>
     </div>
@@ -380,7 +380,7 @@
 
         <p class="text-sm text-slate-500">
           Incolla il JSON generato da ChatGPT. Verranno creati gli eventi, poi puoi modificarli/eliminarli.
-          <br><span class="text-xs text-slate-400">Nota: i giorni sono 0-based (Day 0 = C1D1).</span>
+          <br><span class="text-xs text-slate-400">Nota: i giorni partono da 1 (giorno 1 = C1D1); −2 = screening, −1 = pretrattamento. Il giorno 0 non è valido.</span>
         </p>
 
         <textarea id="tlImportTextarea" rows="8"
@@ -903,6 +903,9 @@
   let _editingEvent = null; // se non null → siamo in modifica (DELETE+POST)
   let _cycleWeeksDb = null; // valore cycle_weeks letto dal DB
   let _totalWeeksDb = null;
+  let _totalWeeksEdited = false;
+  let _viewWeeksEdited = false;
+  let _totalWeeksCleared = false;
   let _durationSummary = "";
   let _overrides = [];
   let _pendingImportRaw = null;
@@ -922,6 +925,8 @@
   }
   function runPendingAction(action) {
     if (action.type === "enter-edit") {
+      _totalWeeksCleared = false;
+      _totalWeeksEdited = false;
       _editMode = true;
       evFormWrap.classList.remove("hidden");
       tlEditToggleBtn.textContent = "Esci e salva modifiche";
@@ -935,6 +940,14 @@
     }
 
     if (action.type === "exit-edit") {
+      for (const field of [tlTotalWeeks, tlCycleWeeks]) {
+        const raw = field.value.trim();
+        if (raw && (!Number.isSafeInteger(Number(raw)) || Number(raw) < 1)) {
+          field.setCustomValidity("Inserisci un numero intero positivo oppure lascia il campo vuoto.");
+          field.reportValidity();
+          return;
+        }
+      }
       _editMode = false;
       evFormWrap.classList.add("hidden");
       tlEditToggleBtn.textContent = "Entra in modalità modifica";
@@ -948,15 +961,15 @@
         tlSaveCostCenterBtn.classList.add("opacity-50","cursor-not-allowed");
       }
       // 💾 salva SE cambiati (cycle_weeks + total_weeks)
-      const currentCycle = parseInt(tlCycleWeeks.value || "4", 10);
-      const currentTotal = parseInt(tlTotalWeeks.value || "24", 10);
+      const currentCycle = tlCycleWeeks.value.trim() ? Number(tlCycleWeeks.value) : null;
+      const currentTotal = tlTotalWeeks.value.trim() ? Number(tlTotalWeeks.value) : null;
 
-      const cycleChanged = (_cycleWeeksDb == null || currentCycle !== _cycleWeeksDb);
-      const totalChanged = (_totalWeeksDb == null || currentTotal !== _totalWeeksDb);
+      const cycleChanged = currentCycle !== _cycleWeeksDb;
+      const totalChanged = _totalWeeksEdited && currentTotal !== _totalWeeksDb;
 
       if (cycleChanged || totalChanged) {
-        saveStudySettings(currentCycle, currentTotal).then((ok) => {
-          if (ok) renderTimeline();
+        saveStudySettings(cycleChanged ? currentCycle : undefined, totalChanged ? currentTotal : undefined).then((ok) => {
+          if (ok) { _totalWeeksEdited = false; _totalWeeksCleared = false; renderTimeline(); }
         });
       }
 
@@ -1063,6 +1076,7 @@
     _pendingAction = null;
     syncImportVisibility();
     renderEventsList();
+    renderTimeline();
   }
 
   tlCancelPwdBtn.addEventListener("click", hidePwdModal);
@@ -1187,14 +1201,17 @@
     });
   }
 
-  const { makeSchedule, resolveWeeks, MAX_WEEKS } = globalThis.TrialsTimelineSchedule;
+  const { makeSchedule, planTimelineView } = globalThis.TrialsTimelineSchedule;
 
   function renderTimeline() {
-    const total = resolveWeeks(Number.parseInt(tlTotalWeeks.value, 10), _events);
-    tlTotalWeeks.value = String(total);
-    tlTotalWeeks.max = String(Math.max(MAX_WEEKS, total));
+    const pendingClear = _editMode && _totalWeeksCleared;
+    const view = planTimelineView(pendingClear ? null : _totalWeeksDb, _events, _viewWeeksEdited ? Number(tlTotalWeeks.value) : null);
+    const total = view.weeks;
+    tlTotalWeeks.value = pendingClear ? "" : view.hasGrid ? String(total) : "";
     const summary = document.getElementById("tlRangeSummary");
-    if (summary) summary.textContent = `Settimane 1–${total}. ${_durationSummary || "Le ricorrenze senza termine fisso proseguono nella vista; la fine clinica segue il protocollo."} Le scadenze relative o di calendario sono descritte nel piano eventi.`;
+    if (summary) summary.textContent = view.hasGrid
+      ? `${view.sourceDuration ? "Settimane" : "Finestra di consultazione: settimane"} 1–${total}. ${!view.sourceDuration ? "Durata del protocollo non specificata; questa vista non ne stabilisce la fine. " : ""}${_durationSummary || "Le condizioni di interruzione seguono il protocollo."} Le scadenze relative o di calendario sono descritte nel piano eventi.`
+      : `Durata e calendario settimanale non specificati. ${_durationSummary || "Le attività e le condizioni sono descritte nel piano eventi."}`;
     const cycleWeeks = Math.max(1, parseInt(tlCycleWeeks.value || "4", 10));
     const visibleEvents = _events.filter(eventVisibleForArm);
     const {byDay, windows} = makeSchedule(visibleEvents, total);
@@ -1210,8 +1227,18 @@
       custom: "var(--color-gray)",
     }[t] || "var(--color-gray)");
 
+    const hasPreTreatment = visibleEvents.some(ev => ev.one_shot && (ev.at_day === -2 || ev.at_day === -1));
+    const showUnscheduledNotice = () => {
+      const notice = document.createElement("p");
+      notice.className = "rounded-xl border border-slate-200 bg-slate-50 p-5 text-sm text-slate-700";
+      notice.textContent = "Il protocollo non definisce settimane fisse. Consulta il piano eventi per attività di routine, fasi e condizioni. Puoi scegliere una finestra di consultazione senza assegnare una durata allo studio.";
+      tlTimeline.appendChild(notice);
+    };
+    if (!view.hasGrid && !hasPreTreatment && !_editMode) { showUnscheduledNotice(); return; }
+
     // --- Renderizzazione Blocco Pre-Trattamento ---
     const preBlock = document.createElement("div");
+    preBlock.hidden = !hasPreTreatment && !_editMode;
     preBlock.className = "rounded-2xl border border-slate-200 mb-8 overflow-hidden bg-white shadow-sm";
 
     const preHeader = document.createElement("div");
@@ -1313,6 +1340,8 @@
         lanesWrap.appendChild(bar);
       });
     });
+
+    if (!view.hasGrid) { showUnscheduledNotice(); return; }
 
     for (let startW = 0, cycleIdx = 1; startW < total; startW += cycleWeeks, cycleIdx++) {
       const endW = Math.min(total - 1, startW + cycleWeeks - 1);
@@ -1492,30 +1521,19 @@
     if (study && tlCostCenter) {
       tlCostCenter.value = study.cost_center || "";
     }
-    if (study && typeof study.cycle_weeks === "number") {
-      _cycleWeeksDb = study.cycle_weeks;
-      tlCycleWeeks.value = String(study.cycle_weeks);
-    }
-
-    if (study && typeof study.total_weeks === "number") {
-      _totalWeeksDb = study.total_weeks;
-      tlTotalWeeks.value = String(study.total_weeks);
-    }
+    _cycleWeeksDb = Number.isSafeInteger(study.cycle_weeks) ? study.cycle_weeks : null;
+    _totalWeeksDb = Number.isSafeInteger(study.total_weeks) ? study.total_weeks : null;
+    tlCycleWeeks.value = _cycleWeeksDb === null ? "" : String(_cycleWeeksDb);
+    tlTotalWeeks.value = _totalWeeksDb === null ? "" : String(_totalWeeksDb);
   }
 
 
   async function saveStudySettings(newCycleWeeks, newTotalWeeks) {
     if (!STUDY_ID) return true;
 
-    // Usa il valore corrente dal DB come fallback se un parametro manca
-    const cycleVal = Number.isInteger(newCycleWeeks) ? newCycleWeeks
-                   : (Number.isInteger(_cycleWeeksDb) ? _cycleWeeksDb : null);
-    const totalVal = Number.isInteger(newTotalWeeks) ? newTotalWeeks
-                   : (Number.isInteger(_totalWeeksDb) ? _totalWeeksDb : null);
-
     const body = {};
-    if (cycleVal !== null) body.cycle_weeks = cycleVal;
-    if (totalVal !== null) body.total_weeks = totalVal;
+    if (newCycleWeeks !== undefined) body.cycle_weeks = newCycleWeeks;
+    if (newTotalWeeks !== undefined) body.total_weeks = newTotalWeeks;
 
     // Se non c'è nulla da inviare, non fare la chiamata API
     if (Object.keys(body).length === 0) return true;
@@ -1542,8 +1560,8 @@
     }
 
     const updated = await res.json().catch(() => null);
-    if (updated && typeof updated.cycle_weeks === "number") _cycleWeeksDb = updated.cycle_weeks;
-    if (updated && typeof updated.total_weeks === "number") _totalWeeksDb = updated.total_weeks;
+    if (updated && Object.hasOwn(updated, "cycle_weeks")) _cycleWeeksDb = updated.cycle_weeks ?? null;
+    if (updated && Object.hasOwn(updated, "total_weeks")) _totalWeeksDb = updated.total_weeks ?? null;
 
     return true;
   }
@@ -1766,30 +1784,37 @@
   });
 
   tlTotalWeeks.addEventListener("change", () => {
+    if (!tlTotalWeeks.value.trim()) {
+      tlTotalWeeks.setCustomValidity("");
+      _viewWeeksEdited = false;
+      if (_editMode) { _totalWeeksEdited = true; _totalWeeksCleared = true; }
+      else renderTimeline();
+      return;
+    }
     const value = Number(tlTotalWeeks.value);
-    if (!Number.isInteger(value) || value < 4 || value > Number(tlTotalWeeks.max)) {
-      tlTotalWeeks.setCustomValidity(`Inserisci un numero intero fra 4 e ${tlTotalWeeks.max}.`);
+    if (!Number.isSafeInteger(value) || value < 1) {
+      tlTotalWeeks.setCustomValidity("Inserisci un numero intero positivo di settimane.");
       tlTotalWeeks.reportValidity();
       return;
     }
     tlTotalWeeks.setCustomValidity("");
+    _viewWeeksEdited = true;
+    _totalWeeksCleared = false;
+    if (_editMode) _totalWeeksEdited = true;
     renderTimeline();
   });
 
   tlCycleWeeks.addEventListener("change", async () => {
     if (!_editMode) return;                 // salviamo solo in edit mode
-    const current = Number.parseInt(tlCycleWeeks.value, 10);
+    const current = tlCycleWeeks.value.trim() ? Number(tlCycleWeeks.value) : null;
 
     // se il valore non è un numero valido → avviso e stop
-    if (isNaN(current) || current <= 0) {
+    if (current !== null && (!Number.isSafeInteger(current) || current <= 0)) {
       alert("⚠️ Bisogna inserire un numero valido per le settimane per ciclo.");
       return;
     }
-    // passa anche total_weeks corrente per non lasciare il body vuoto
-    const currentTotal = Number.isInteger(_totalWeeksDb) ? _totalWeeksDb
-                       : Number.parseInt(tlTotalWeeks?.value || "24", 10);
-    const ok = await saveStudySettings(current, currentTotal);
-    if (ok) _cycleWeeksDb = current;
+    const ok = await saveStudySettings(current);
+    if (ok) { _cycleWeeksDb = current; renderTimeline(); }
   });
 
 
