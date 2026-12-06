@@ -1033,12 +1033,16 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
     function applyStudyImportToForm(study) {
+        window._formStudyArms = Array.isArray(study.arms)
+            ? study.arms.map(a => ({arm_code: a.arm_code, arm_label: a.arm_label})) : [];
         // Titolo & sottotitolo
         if (studyTitleInput) studyTitleInput.value = study.title || "";
         if (studySubtitleInput) studySubtitleInput.value = study.subtitle || "";
 
         // Aree cliniche (multi): prima le setto, poi aggiorno il dropdown specifiche
         setMultiSelectValues(studyClinicalAreasSelect, study.clinical_areas || []);
+        const selectedAreas = studyClinicalAreasSelect
+            ? Array.from(studyClinicalAreasSelect.selectedOptions).map(o => o.value) : [];
 
         // Aggiorna dropdown specifiche in base alle aree selezionate
         if (studyClinicalAreasSelect) {
@@ -1120,6 +1124,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
         // Sincronizza card per Numero Bracci, Stato Studio e Tipologia Studio
         const studyArmsGrid = document.getElementById("studyArmsCountCardGrid");
+        if (studyArmsCount) studyArmsCount.value = String(Math.max(1, window._formStudyArms.length));
         if (studyArmsCount && studyArmsGrid) {
             syncVisualArmsCountState(studyArmsCount, studyArmsGrid);
         }
@@ -1142,7 +1147,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
         // Bracci: svuota e ricrea
         if (studyArmsCount && armsList && studyArmsContainer) {
-            const count = Array.isArray(study.arms) ? study.arms.length : 1;
+            const count = Math.max(1, Array.isArray(study.arms) ? study.arms.length : 1);
             studyArmsCount.value = String(count);
             if (count <= 1) {
                 studyArmsContainer.classList.add("hidden");
@@ -1216,6 +1221,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
             const duplicateExists = studies.some(
                 (s) => s.study_code && s.study_code.trim().toLowerCase() === codeValue.toLowerCase()
+                    && String(s.id) !== String(window._editingStudyId || "")
             );
 
             if (duplicateExists) {
@@ -2042,6 +2048,7 @@ document.addEventListener("DOMContentLoaded", () => {
     // Porta il form in modalità creazione
     function resetFormEditMode() {
         window._editingStudyId = null;
+        window._formStudyArms = null;
         if (studyFormSubmitBtn) {
             studyFormSubmitBtn.textContent = "Salva Studio";
             studyFormSubmitBtn.style.backgroundColor = "#10b981";
@@ -2212,6 +2219,9 @@ document.addEventListener("DOMContentLoaded", () => {
                       });
                     }
                   });
+                } else if (Array.isArray(window._formStudyArms)) {
+                  // Il braccio singolo non ha campi visibili: conserva codice e descrizione.
+                  arms.push(...window._formStudyArms.slice(0, 1));
                 }
 
                 // Leggi i file caricati nel form
