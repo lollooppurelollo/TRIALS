@@ -4086,12 +4086,17 @@ document.addEventListener("DOMContentLoaded", () => {
 
     let detailRequestVersion = 0;
     async function showStudyDetails(study, page) {
+        closeAttachmentViewer();
         const requestVersion = ++detailRequestVersion;
         renderStudyDetails({...study, criteria: [], internal_notes: "", pi_contacts: "", arms: []}, page);
         document.getElementById("modalArmsContainer")?.classList.add("hidden");
         criteriaContainer.textContent = "Caricamento dei criteri…";
         if (checkEligibilityBtn) checkEligibilityBtn.disabled = true;
         _currentFilesMeta = null;
+        ["modalViewProtocol", "modalDownloadProtocol", "modalViewSchema", "modalDownloadSchema"].forEach(id => {
+            const button = document.getElementById(id);
+            if (button) { button.classList.add("hidden"); button.onclick = null; }
+        });
         ["modalProtocolStatus", "modalSchemaStatus"].forEach(id => {
             const el = document.getElementById(id); if (el) el.textContent = "Caricamento…";
         });
@@ -4399,6 +4404,8 @@ document.addEventListener("DOMContentLoaded", () => {
         const hasProtocol = meta.has_protocol_pdf;
         const protStatus = document.getElementById("modalProtocolStatus");
         const dlProtocol = document.getElementById("modalDownloadProtocol");
+        const viewProtocol = document.getElementById("modalViewProtocol");
+        if (viewProtocol) { viewProtocol.classList.toggle("hidden", !hasProtocol); viewProtocol.onclick = () => openSchemaViewer(studyId, "application/pdf", "protocol_pdf", "Protocollo PDF"); }
         const upProtocolLabel = document.getElementById("modalUploadProtocolLabel");
         const upProtocolFirstLabel = document.getElementById("modalUploadProtocolFirstLabel");
         const delProtocol = document.getElementById("modalDeleteProtocol");
@@ -4436,10 +4443,8 @@ document.addEventListener("DOMContentLoaded", () => {
                 const row = document.createElement("div");
                 row.className = "flex items-center gap-2 text-xs w-full py-1 border-b border-slate-100 last:border-0";
                 
-                const isViewable = f.mime && f.mime.startsWith("image/");
-                const viewBtn = isViewable 
-                    ? `<button class="text-blue-600 hover:text-blue-800 p-1" title="Visualizza" data-view-extra="${f.index}"><i class="fas fa-eye"></i></button>`
-                    : ``;
+                const preview = globalThis.TrialsAttachmentPreview.resolvePreview(meta, f);
+                const viewBtn = `<button type="button" class="text-blue-600 hover:text-blue-800 p-1" title="Visualizza" aria-label="Visualizza ${escapeHtml(f.name)}" data-view-extra="${f.index}"><i class="fas fa-eye"></i></button>`;
                 const delBtn = isTrialPage
                     ? `<button class="text-red-400 hover:text-red-600 p-1" title="Elimina" data-del-extra="${f.index}"><i class="fas fa-trash"></i></button>`
                     : ``;
@@ -4452,9 +4457,7 @@ document.addEventListener("DOMContentLoaded", () => {
                         ${delBtn}
                     </div>
                 `;
-                if (isViewable) {
-                    row.querySelector(`[data-view-extra]`).addEventListener("click", () => openSchemaViewer(studyId, f.mime, `extra_${f.index}`, f.name));
-                }
+                row.querySelector(`[data-view-extra]`).addEventListener("click", () => openSchemaViewer(studyId, f.mime, `extra_${f.index}`, f.name, preview));
                 row.querySelector(`[data-dl-extra]`).addEventListener("click", () => downloadFile(studyId, `extra_${f.index}`));
                 if (isTrialPage) {
                     row.querySelector(`[data-del-extra]`).addEventListener("click", () => deleteFile(studyId, "extra_files", f.index));
@@ -4535,46 +4538,91 @@ document.addEventListener("DOMContentLoaded", () => {
     const schemaViewerDownload = document.getElementById("schemaViewerDownload");
 
     let _currentSchemaStudyId = null;
-    let _currentSchemaMime = null;
     let _currentSchemaField = "study_schema";
+    let attachmentRequestVersion = 0;
+    let attachmentController = null;
+    let attachmentObjectUrl = null;
+    let attachmentReturnFocus = null;
 
-    async function openSchemaViewer(studyId, mime, field = "study_schema", title = "Study Schema") {
+    function clearAttachmentPreview() {
+        attachmentController?.abort();
+        attachmentController = null;
+        schemaViewerIframe?.removeAttribute("src");
+        schemaViewerImg?.removeAttribute("src");
+        if (attachmentObjectUrl) URL.revokeObjectURL(attachmentObjectUrl);
+        attachmentObjectUrl = null;
+        schemaViewerIframe?.classList.add("hidden");
+        schemaViewerImg?.classList.add("hidden");
+    }
+
+    function closeAttachmentViewer() {
+        attachmentRequestVersion++;
+        clearAttachmentPreview();
+        schemaViewerModal?.classList.add("hidden");
+        if (schemaViewerModal) schemaViewerModal.style.display = "";
+        if (attachmentReturnFocus?.isConnected) attachmentReturnFocus.focus();
+        attachmentReturnFocus = null;
+    }
+
+    async function openSchemaViewer(studyId, mime, field = "study_schema", title = "Study Schema", preview = null) {
         if (!schemaViewerModal) return;
+        const version = ++attachmentRequestVersion;
+        const isAlreadyOpen = !schemaViewerModal.classList.contains("hidden");
+        clearAttachmentPreview();
+        if (!isAlreadyOpen) attachmentReturnFocus = document.activeElement;
         _currentSchemaStudyId = studyId;
-        _currentSchemaMime = mime;
         _currentSchemaField = field;
-
-        schemaViewerIframe.classList.add("hidden");
-        schemaViewerImg.classList.add("hidden");
-
         const modalTitle = document.querySelector("#schemaViewerModal h3");
-        if (modalTitle) {
-            modalTitle.textContent = title;
-        }
-
+        if (modalTitle) modalTitle.textContent = preview?.title || title;
+        const message = document.getElementById("schemaViewerMessage");
+        const openProtocol = document.getElementById("schemaViewerOpenProtocol");
+        const type = globalThis.TrialsAttachmentPreview.previewType(mime, title);
+        const target = preview || {field, mime:type || (field === "study_schema" && !mime ? "application/pdf" : null)};
         schemaViewerModal.classList.remove("hidden");
         schemaViewerModal.style.display = "flex";
-
-        const url = `/api/studies/${studyId}/file/${field}`;
-        if (mime && mime.startsWith("image/")) {
-            schemaViewerImg.src = url;
-            schemaViewerImg.classList.remove("hidden");
-        } else {
-            schemaViewerIframe.src = url;
-            schemaViewerIframe.classList.remove("hidden");
+        schemaViewerClose?.focus();
+        if (openProtocol) {
+            openProtocol.classList.toggle("hidden", !!target.mime || !_currentFilesMeta?.has_protocol_pdf);
+            openProtocol.onclick = () => openSchemaViewer(studyId, "application/pdf", "protocol_pdf", "Protocollo PDF");
+        }
+        if (message) {
+            message.classList.remove("hidden");
+            message.textContent = target.mime ? "Caricamento anteprima…" : "Questo formato non dispone di un’anteprima nel browser. Puoi scaricare l’originale o aprire il protocollo PDF dello studio, se disponibile.";
+        }
+        if (!target.mime) return;
+        const controller = new AbortController();
+        attachmentController = controller;
+        const timer = setTimeout(() => controller.abort(), 30000);
+        try {
+            const response = await fetch(`/api/studies/${studyId}/file/${target.field}`, {signal:controller.signal});
+            if (!response.ok) throw Error("HTTP " + response.status);
+            const blob = await response.blob();
+            if (version !== attachmentRequestVersion || controller.signal.aborted) return;
+            // Un Blob locale permette di visualizzare anche i PDF serviti come download,
+            // senza cambiare gli originali o inviare documenti a visualizzatori esterni.
+            attachmentObjectUrl = URL.createObjectURL(new Blob([blob], {type:target.mime}));
+            const element = target.mime.startsWith("image/") ? schemaViewerImg : schemaViewerIframe;
+            element.src = attachmentObjectUrl;
+            element.classList.remove("hidden");
+            message?.classList.add("hidden");
+        } catch (error) {
+            if (version !== attachmentRequestVersion) return;
+            if (message) message.textContent = "Impossibile caricare l’anteprima. Chiudi e riprova oppure scarica il documento.";
+        } finally {
+            clearTimeout(timer);
+            if (attachmentController === controller) attachmentController = null;
         }
     }
 
-    if (schemaViewerClose) {
-        schemaViewerClose.addEventListener("click", () => {
-            schemaViewerModal.classList.add("hidden");
-            schemaViewerModal.style.display = "";
-            schemaViewerIframe.src = "";
-            schemaViewerImg.src = "";
-            const modalTitle = document.querySelector("#schemaViewerModal h3");
-            if (modalTitle) modalTitle.textContent = "Study Schema";
-        });
-    }
+    schemaViewerClose?.addEventListener("click", closeAttachmentViewer);
+    if (schemaViewerModal) document.addEventListener("keydown", event => {
+        if (schemaViewerModal.classList.contains("hidden")) return;
+        if (event.key === "Escape") {
+            event.preventDefault();
+            event.stopImmediatePropagation();
+            closeAttachmentViewer();
+        }
+    }, true);
 
     if (schemaViewerDownload) {
         schemaViewerDownload.addEventListener("click", () => {

@@ -407,6 +407,7 @@
                 <div id="modalProtocolStatus" class="text-[10px] text-slate-400 italic">Nessun file</div>
               </div>
               <div class="flex gap-1.5 flex-wrap">
+                <button id="modalViewProtocol" class="hidden text-[10px] px-2 py-0.5 rounded-md bg-blue-600 text-white font-semibold hover:bg-blue-700 transition-colors"><i class="fas fa-eye mr-0.5"></i>Visualizza</button>
                 <button id="modalDownloadProtocol" class="hidden text-[10px] px-2 py-0.5 rounded-md bg-emerald-600 text-white font-semibold hover:bg-emerald-700 transition-colors"><i class="fas fa-download mr-0.5"></i>Scarica</button>
                 <label id="modalUploadProtocolLabel" class="hidden cursor-pointer text-[10px] px-2 py-0.5 rounded-md border border-slate-300 text-slate-600 hover:bg-slate-100 transition-colors"><i class="fas fa-upload mr-0.5"></i>Sostituisci<input type="file" id="modalUploadProtocol" accept="application/pdf" class="hidden"></label>
                 <label id="modalUploadProtocolFirstLabel" class="cursor-pointer text-[10px] px-2 py-0.5 rounded-md bg-emerald-600 text-white font-semibold hover:bg-emerald-700 transition-colors"><i class="fas fa-upload mr-0.5"></i>Carica<input type="file" id="modalUploadProtocolFirst" accept="application/pdf" class="hidden"></label>
@@ -476,10 +477,10 @@
 
 
 <!-- Study Schema Viewer Modal -->
-<div id="schemaViewerModal" class="fixed inset-0 z-[60] hidden items-center justify-center" style="background-color:rgba(15,23,42,0.7);">
+<div id="schemaViewerModal" role="dialog" aria-modal="true" aria-labelledby="attachmentViewerTitle" class="fixed inset-0 z-[15000] hidden items-center justify-center" style="background-color:rgba(15,23,42,0.7);z-index:15000;">
   <div class="relative bg-white rounded-2xl shadow-2xl flex flex-col" style="width:min(95vw,1100px);height:90vh;">
     <div class="flex items-center justify-between px-6 py-4 border-b border-slate-100 flex-shrink-0">
-      <h3 class="font-bold text-slate-800">Study Schema</h3>
+      <h3 id="attachmentViewerTitle" class="font-bold text-slate-800">Anteprima allegato</h3>
       <div class="flex gap-2">
         <button id="schemaViewerDownload" class="text-xs px-3 py-1.5 rounded-lg bg-emerald-600 text-white font-semibold hover:bg-emerald-700 transition-colors">
           <i class="fas fa-download mr-1"></i>Scarica
@@ -490,7 +491,11 @@
       </div>
     </div>
     <div class="flex-grow overflow-auto flex items-center justify-center bg-slate-100 rounded-b-2xl p-4">
-      <iframe id="schemaViewerIframe" class="w-full h-full rounded-lg hidden" style="border:none;"></iframe>
+      <div class="text-center">
+        <p id="schemaViewerMessage" role="status" class="hidden text-sm text-slate-700"></p>
+        <button id="schemaViewerOpenProtocol" class="hidden mt-3 text-sm text-blue-700 underline">Apri protocollo PDF dello studio</button>
+      </div>
+      <iframe title="Anteprima documento" id="schemaViewerIframe" class="w-full h-full rounded-lg hidden" style="border:none;"></iframe>
       <img id="schemaViewerImg" class="max-w-full max-h-full object-contain rounded-lg hidden" alt="Study Schema">
     </div>
   </div>
