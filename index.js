@@ -9,6 +9,7 @@ import { fileURLToPath } from "url";
 import { PDFDocument } from "pdf-lib";
 import sharp from "sharp";
 import { normalizeWeekSettings } from "./lib/study-weeks.js";
+import { createStudyReadHandlers, FILES_META_SQL } from "./lib/study-reads.js";
 
 dotenv.config();
 
@@ -25,10 +26,13 @@ const pool = new Pool({
   connectionString: process.env.DATABASE_URL,
   keepAlive: true,
   keepAliveInitialDelayMillis: 10000,
+  min: 1, // Conserva una connessione gia aperta per le letture dopo inattivita.
   idleTimeoutMillis: 30000,       // Rilascia client inattivi per evitare socket chiusi dal firewall
   connectionTimeoutMillis: 5000,  // Timeout rapido in caso di problemi di rete
   max: 10,
 });
+
+const studyReads = createStudyReadHandlers(pool);
 
 pool.on("error", (err) => {
   // Gestisce silenziosamente errori su client inattivi riciclati dal pool
@@ -192,6 +196,13 @@ app.set("views", path.join(__dirname, "views"));
 app.use(expressLayouts);
 app.use(express.static(path.join(__dirname, "public")));
 app.use(express.json({ limit: '50mb' }));
+// La cache riguarda soltanto il catalogo degli studi, mai i profili dei pazienti.
+app.use("/api/studies", (req, res, next) => {
+  if (["POST", "PUT", "PATCH", "DELETE"].includes(req.method)) {
+    res.on("finish", () => { if (res.statusCode >= 200 && res.statusCode < 300) studyReads.invalidate(); });
+  }
+  next();
+});
 
 /* -------------------- Helpers -------------------- */
 function toIntOrNull(v) {
@@ -288,6 +299,9 @@ app.get("/api/studies", async (_req, res) => {
     res.status(500).send("Errore recupero studi");
   }
 });
+
+app.get("/api/studies/search", studyReads.search);
+app.get("/api/studies/:id/details", studyReads.details);
 
 app.get("/api/studies/:id", async (req, res) => {
   try {
@@ -945,7 +959,8 @@ app.patch("/api/studies/:id/files", editAuthLimiter, requireEditAuth, async (req
     const id = req.params.id;
     const { field, data, mime, name, action, index } = req.body;
 
-    const existing = await pool.query("SELECT id, extra_files FROM studies WHERE id = $1", [id]);
+    const existing = await pool.query(
+      field === "extra_files" ? "SELECT id, extra_files FROM studies WHERE id = $1" : "SELECT id FROM studies WHERE id = $1", [id]);
     if (existing.rows.length === 0) return res.status(404).json({ error: "Studio non trovato" });
 
     if (field === "protocol_pdf") {
@@ -980,15 +995,8 @@ app.patch("/api/studies/:id/files", editAuthLimiter, requireEditAuth, async (req
       return res.status(400).json({ error: "Campo file non valido." });
     }
 
-    const updated = await pool.query("SELECT id, protocol_pdf, study_schema, study_schema_mime, extra_files FROM studies WHERE id = $1", [id]);
-    const row = updated.rows[0];
-    res.json({
-      id: row.id,
-      has_protocol_pdf: !!row.protocol_pdf,
-      has_study_schema: !!row.study_schema,
-      study_schema_mime: row.study_schema_mime,
-      extra_files_meta: (row.extra_files || []).map((f, i) => ({ index: i, name: f.name, mime: f.mime }))
-    });
+    const updated = await pool.query(FILES_META_SQL, [id]);
+    res.json(updated.rows[0]);
   } catch (e) {
     console.error("PATCH /api/studies/:id/files exception:", e);
     res.status(500).json({ error: "Errore interno" });
@@ -998,74 +1006,10 @@ app.patch("/api/studies/:id/files", editAuthLimiter, requireEditAuth, async (req
 /* GET /api/studies/:id/file/:field  → scarica un file
  * field: protocol_pdf | study_schema | extra_N (N = indice 0-based)
  */
-app.get("/api/studies/:id/file/:field", async (req, res) => {
-  try {
-    const id = req.params.id;
-    const field = req.params.field;
+app.get("/api/studies/:id/file/:field", studyReads.file);
 
-    const { rows } = await pool.query(
-      "SELECT protocol_pdf, study_schema, study_schema_mime, extra_files FROM studies WHERE id = $1", [id]
-    );
-    if (rows.length === 0) return res.status(404).send("Studio non trovato");
-    const row = rows[0];
-
-    let base64data, mime, filename;
-
-    if (field === "protocol_pdf") {
-      if (!row.protocol_pdf) return res.status(404).send("File non trovato");
-      base64data = row.protocol_pdf;
-      mime = "application/pdf";
-      filename = `protocollo_${id}.pdf`;
-    } else if (field === "study_schema") {
-      if (!row.study_schema) return res.status(404).send("File non trovato");
-      base64data = row.study_schema;
-      mime = row.study_schema_mime || "application/pdf";
-      filename = `study_schema_${id}.${mime.includes("pdf") ? "pdf" : "png"}`;
-    } else if (field.startsWith("extra_")) {
-      const idx = parseInt(field.split("_")[1], 10);
-      const extras = row.extra_files || [];
-      if (!extras[idx]) return res.status(404).send("File non trovato");
-      base64data = extras[idx].data;
-      mime = extras[idx].mime || "application/octet-stream";
-      filename = extras[idx].name || `allegato_${idx}`;
-    } else {
-      return res.status(400).send("Campo non valido");
-    }
-
-    // Rimuovi prefisso data URL se presente
-    const pureBase64 = base64data.replace(/^data:[^;]+;base64,/, "");
-    const buf = Buffer.from(pureBase64, "base64");
-
-    res.set("Content-Type", mime);
-    const disposition = (field === "study_schema") ? "inline" : "attachment";
-    res.set("Content-Disposition", `${disposition}; filename="${filename}"`);
-    res.send(buf);
-  } catch (e) {
-    console.error("GET /api/studies/:id/file/:field exception:", e);
-    res.status(500).send("Errore interno");
-  }
-});
-
-/* GET /api/studies/:id/files-meta → metadata (senza dati binari) */
-app.get("/api/studies/:id/files-meta", async (req, res) => {
-  try {
-    const { rows } = await pool.query(
-      "SELECT id, protocol_pdf, study_schema, study_schema_mime, extra_files FROM studies WHERE id = $1",
-      [req.params.id]
-    );
-    if (rows.length === 0) return res.status(404).json({ error: "Studio non trovato" });
-    const row = rows[0];
-    res.json({
-      id: row.id,
-      has_protocol_pdf: !!row.protocol_pdf,
-      has_study_schema: !!row.study_schema,
-      study_schema_mime: row.study_schema_mime,
-      extra_files_meta: (row.extra_files || []).map((f, i) => ({ index: i, name: f.name, mime: f.mime }))
-    });
-  } catch (e) {
-    res.status(500).json({ error: "Errore interno" });
-  }
-});
+/* Solo metadati: i dati binari degli allegati non vengono trasferiti al processo Node. */
+app.get("/api/studies/:id/files-meta", studyReads.filesMeta);
 
 /* -------------------- Health & diagnostica -------------------- */
 app.get("/health", (_req, res) => res.json({ ok: true }));

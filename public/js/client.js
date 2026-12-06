@@ -1195,26 +1195,10 @@ document.addEventListener("DOMContentLoaded", () => {
         "Altro": "AL"
     };
 
-    // Cache locale per /api/studies (riduce chiamate di rete e velocizza ricerche a 0ms)
-    let _cachedStudies = null;
-    let _cachedStudiesTime = 0;
-
-    async function getStudies(forceRefresh = false) {
-        const now = Date.now();
-        if (!forceRefresh && _cachedStudies && (now - _cachedStudiesTime < 60000)) {
-            return _cachedStudies;
-        }
-        const res = await fetch("/api/studies");
-        if (!res.ok) throw new Error("Errore recupero studi");
-        _cachedStudies = await res.json();
-        _cachedStudiesTime = now;
-        return _cachedStudies;
-    }
-
-    function invalidateStudiesCache() {
-        _cachedStudies = null;
-        _cachedStudiesTime = 0;
-    }
+    const {createCatalogClient, matchesPatient} = globalThis.TrialsStudyData;
+    const studyCatalog = createCatalogClient(window.fetch.bind(window));
+    const getStudies = (forceRefresh = false) => studyCatalog.get(forceRefresh);
+    function invalidateStudiesCache() { studyCatalog.invalidate(); }
 
     let isCodeDuplicate = false;
 
@@ -2070,7 +2054,7 @@ document.addEventListener("DOMContentLoaded", () => {
     // Porta il form in modalità modifica e pre-compila con i dati dello studio
     async function enterFormEditMode(studyId) {
         try {
-            const res = await fetch(`/api/studies/${studyId}`);
+            const res = await fetch(`/api/studies/${studyId}/details`);
             if (!res.ok) { alert("Studio non trovato."); return; }
             const study = await res.json();
 
@@ -2367,6 +2351,15 @@ document.addEventListener("DOMContentLoaded", () => {
 
         searchForm.addEventListener("submit", async (e) => {
             e.preventDefault();
+            if (searchForm.getAttribute("aria-busy") === "true") return;
+            const button = searchForm.querySelector('button[type="submit"]');
+            const originalLabel = button.innerHTML;
+            const status = document.getElementById("searchStatus");
+            searchForm.setAttribute("aria-busy", "true");
+            button.disabled = true;
+            button.textContent = "Ricerca in corso…";
+            status.textContent = "Caricamento degli studi…";
+            try {
             const patientData = {
                 clinicalAreas: clinicalAreaSelect.value,
                 specificClinicalAreas: specificClinicalAreasSelect.value,
@@ -2377,91 +2370,9 @@ document.addEventListener("DOMContentLoaded", () => {
                 furtherSpecifics: collectFurtherSpecifics(document.getElementById("patientFurtherSpecificsList")),
             };
             const studies = await getStudies();
-            const filteredStudies = studies.filter((study) => {
-                const clinicalAreaMatch = study.clinical_areas.includes(
-                    patientData.clinicalAreas,
-                );
-                const specificClinicalAreaMatch =
-                    patientData.specificClinicalAreas === "" ||
-                    !patientData.specificClinicalAreas ||
-                    study.specific_clinical_areas.includes(
-                        patientData.specificClinicalAreas,
-                    );
-                const treatmentSettingMatch =
-                    study.treatment_setting === patientData.treatmentSetting;
-                let treatmentLineMatch = true;
-                if (
-                    patientData.treatmentSetting === "Metastatico" &&
-                    patientData.treatmentLine !== null
-                ) {
-                    const minLine = study.min_treatment_line || 0;
-                    const maxLine = study.max_treatment_line || 999;
-                    treatmentLineMatch =
-                        patientData.treatmentLine >= minLine &&
-                        patientData.treatmentLine <= maxLine;
-                }
-                // Specifiche Ulteriori: se lo studio richiede specifiche ulteriori,
-                // vengono verificate solo se il paziente ha inserito/selezionato una specifica nel form di ricerca.
-                // Se il paziente NON specifica un valore (patientVal === undefined), lo studio viene comunque incluso.
-                let furtherSpecificsMatch = true;
-                let studyFS = study.further_specifics;
-                if (typeof studyFS === "string") {
-                    try { studyFS = JSON.parse(studyFS); } catch(e) { studyFS = {}; }
-                }
-                if (studyFS && typeof studyFS === "object" && Object.keys(studyFS).length > 0) {
-                    furtherSpecificsMatch = Object.keys(studyFS).every(key => {
-                        const studyVal = studyFS[key];
-                        const patientVal = patientData.furtherSpecifics ? patientData.furtherSpecifics[key] : undefined;
-
-                        // Se lo studio richiede un'istologia incompatibile con quella del paziente, lo studio non è idoneo
-                        if (studyVal === true) {
-                            if (key === "SCC" && patientData.furtherSpecifics?.ADK === true && !patientVal) return false;
-                            if (key === "ADK" && patientData.furtherSpecifics?.SCC === true && !patientVal) return false;
-                            if (key === "Duttale" && patientData.furtherSpecifics?.Lobulare === true && !patientVal) return false;
-                            if (key === "Lobulare" && patientData.furtherSpecifics?.Duttale === true && !patientVal) return false;
-                        }
-
-                        // Se il paziente NON ha specificato nulla per questa opzione, non escludiamo lo studio
-                        if (patientVal === undefined || patientVal === "" || patientVal === null) {
-                            return true;
-                        }
-
-                        if (studyVal === true) {
-                            // Booleano (es. ADK): se il paziente ha specificato la spunta, deve essere true
-                            return patientVal === true;
-                        }
-                        if (typeof studyVal === "number") {
-                            // Numerico legacy (es. PDL1 ≥ soglia dello studio)
-                            return typeof patientVal === "number" && patientVal >= studyVal;
-                        }
-                        if (studyVal && typeof studyVal === "object") {
-                            // Oggetto con operatore (es. { op: ">=", val: 50 }, { op: "<=", val: 1 }, { op: "range", min: 1, max: 49 })
-                            if (typeof patientVal !== "number") return true;
-                            if (studyVal.op === ">=") {
-                                return studyVal.val !== undefined ? patientVal >= studyVal.val : true;
-                            }
-                            if (studyVal.op === "<=") {
-                                return studyVal.val !== undefined ? patientVal <= studyVal.val : true;
-                            }
-                            if (studyVal.op === "range") {
-                                const minOk = studyVal.min !== undefined ? patientVal >= studyVal.min : true;
-                                const maxOk = studyVal.max !== undefined ? patientVal <= studyVal.max : true;
-                                return minOk && maxOk;
-                            }
-                        }
-                        return true;
-                    });
-                }
-                return (
-                    clinicalAreaMatch &&
-                    specificClinicalAreaMatch &&
-                    treatmentSettingMatch &&
-                    treatmentLineMatch &&
-                    furtherSpecificsMatch
-                );
-
-            });
+            const filteredStudies = studies.filter(study => matchesPatient(study, patientData));
             renderSearchResults(filteredStudies, "patient");
+            status.textContent = `${filteredStudies.length} studi trovati.`;
             // Mostra la sezione CT.gov e memorizza i dati del paziente
             window._ctgovPatientData = patientData;
             window._ctgovEnabledParams = {
@@ -2480,6 +2391,15 @@ document.addEventListener("DOMContentLoaded", () => {
             // Reset risultati precedenti
             const ctgovResults = document.getElementById("ctgovResults");
             if (ctgovResults) ctgovResults.innerHTML = "";
+            } catch (error) {
+                patientTrialListDiv.replaceChildren();
+                document.getElementById("ctgovSection")?.classList.add("hidden");
+                status.textContent = error.message || "Impossibile caricare gli studi. Riprova.";
+            } finally {
+                searchForm.setAttribute("aria-busy", "false");
+                button.disabled = false;
+                button.innerHTML = originalLabel;
+            }
         });
     }
 
@@ -4152,7 +4072,36 @@ document.addEventListener("DOMContentLoaded", () => {
         }
     }
 
-    function showStudyDetails(study, page) {
+    let detailRequestVersion = 0;
+    async function showStudyDetails(study, page) {
+        const requestVersion = ++detailRequestVersion;
+        renderStudyDetails({...study, criteria: [], internal_notes: "", pi_contacts: "", arms: []}, page);
+        document.getElementById("modalArmsContainer")?.classList.add("hidden");
+        criteriaContainer.textContent = "Caricamento dei criteri…";
+        if (checkEligibilityBtn) checkEligibilityBtn.disabled = true;
+        _currentFilesMeta = null;
+        ["modalProtocolStatus", "modalSchemaStatus"].forEach(id => {
+            const el = document.getElementById(id); if (el) el.textContent = "Caricamento…";
+        });
+        document.getElementById("modalExtraFilesList")?.replaceChildren();
+        loadFilesMeta(study.id);
+        wireFileInputs(study.id);
+        try {
+            const details = await studyCatalog.details(study.id);
+            if (requestVersion !== detailRequestVersion) return;
+            renderStudyDetails(details, page);
+            if (checkEligibilityBtn) checkEligibilityBtn.disabled = false;
+        } catch (error) {
+            if (requestVersion !== detailRequestVersion) return;
+            const message = document.createElement("p"); message.textContent = error.message;
+            const retry = document.createElement("button"); retry.type = "button";
+            retry.textContent = "Riprova"; retry.className = "text-emerald-700 underline";
+            retry.addEventListener("click", () => showStudyDetails(study, page));
+            criteriaContainer.replaceChildren(message, retry);
+        }
+    }
+
+    function renderStudyDetails(study, page) {
         studyDetailModal.dataset.studyId = study.id;
         modalTitle.textContent = study.title;
         const modalSubtitleContainer = document.getElementById("modalSubtitleContainer");
@@ -4310,16 +4259,6 @@ document.addEventListener("DOMContentLoaded", () => {
         studyDetailModal.classList.remove("hidden");
         studyDetailModal.style.display = "flex";
 
-        // Carica metadati file per lo studio
-        _currentFilesMeta = null;
-        ["modalProtocolStatus","modalSchemaStatus"].forEach(function(id) {
-            const el = document.getElementById(id);
-            if (el) el.textContent = "Caricamento...";
-        });
-        const _extraListReset = document.getElementById("modalExtraFilesList");
-        if (_extraListReset) _extraListReset.innerHTML = "";
-        loadFilesMeta(study.id);
-        wireFileInputs(study.id);
     }
 
     if (checkEligibilityBtn) {
@@ -4357,6 +4296,7 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
     const closeDetailModal = () => {
+        detailRequestVersion++;
         if (studyDetailModal) {
             studyDetailModal.classList.add("hidden");
             studyDetailModal.style.display = "none";
@@ -4431,7 +4371,9 @@ document.addEventListener("DOMContentLoaded", () => {
         try {
             const res = await fetch(`/api/studies/${studyId}/files-meta`);
             if (!res.ok) return;
-            _currentFilesMeta = await res.json();
+            const metadata = await res.json();
+            if (String(studyDetailModal.dataset.studyId) !== String(studyId)) return;
+            _currentFilesMeta = metadata;
             renderFilesUI(_currentFilesMeta, studyId);
         } catch (e) {
             console.error("loadFilesMeta error:", e);

@@ -1533,7 +1533,7 @@
   async function loadStudySettings() {
     if (!STUDY_ID) return;
 
-    const res = await fetch(`/api/studies/${STUDY_ID}`);
+    const res = await fetch(`/api/studies/${STUDY_ID}/details`);
     if (!res.ok) {
       if (res.status === 404) {
         _cycleWeeksDb = null;
