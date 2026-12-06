@@ -716,10 +716,10 @@ app.patch("/api/timeline/:eventId", editAuthLimiter, requireEditAuth, async (req
 
     const rawPatch = {
       event_type: req.body.event_type ?? undefined,
-      title: toStrOrNull(req.body.title),
-      notes: toStrOrNull(req.body.notes),
-      indications: toStrOrNull(req.body.indications),
-      billing: toBillingOrNull(req.body.billing),
+      title: req.body.title !== undefined ? toStrOrNull(req.body.title) : undefined,
+      notes: req.body.notes !== undefined ? toStrOrNull(req.body.notes) : undefined,
+      indications: req.body.indications !== undefined ? toStrOrNull(req.body.indications) : undefined,
+      billing: req.body.billing !== undefined ? toBillingOrNull(req.body.billing) : undefined,
 
       arm_codes:
         Array.isArray(req.body.arm_codes) && req.body.arm_codes.length > 0
@@ -730,28 +730,28 @@ app.patch("/api/timeline/:eventId", editAuthLimiter, requireEditAuth, async (req
         req.body.one_shot != null ? toBool(req.body.one_shot) : undefined,
 
       at_day:
-        req.body.at_day != null ? toIntOrNull(req.body.at_day) : undefined,
+        req.body.at_day !== undefined ? toIntOrNull(req.body.at_day) : undefined,
       repeat_every_days:
-        req.body.repeat_every_days != null
+        req.body.repeat_every_days !== undefined
           ? toIntOrNull(req.body.repeat_every_days)
           : undefined,
       start_day:
-        req.body.start_day != null
+        req.body.start_day !== undefined
           ? toIntOrNull(req.body.start_day)
           : undefined,
       stop_day:
-        req.body.stop_day != null ? toIntOrNull(req.body.stop_day) : undefined,
+        req.body.stop_day !== undefined ? toIntOrNull(req.body.stop_day) : undefined,
 
       window_before_days:
-        req.body.window_before_days != null
+        req.body.window_before_days !== undefined
           ? toIntOrNull(req.body.window_before_days)
           : undefined,
       window_after_days:
-        req.body.window_after_days != null
+        req.body.window_after_days !== undefined
           ? toIntOrNull(req.body.window_after_days)
           : undefined,
       window_days:
-        req.body.window_days != null
+        req.body.window_days !== undefined
           ? toIntOrNull(req.body.window_days)
           : undefined,
     };

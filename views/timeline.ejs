@@ -84,6 +84,7 @@
     /* header giorni (1–7) più piccolo */
     .daynum{font-size:.8rem; color:#9ca3af; font-weight:600}
 
+    #tlSpecialEventsDialog::backdrop{background:rgba(15,23,42,.35)}
     /* card evento a destra */
     .event-card{font-size:.82rem;line-height:1.4;overflow-wrap:anywhere;border:1px solid #e5e7eb; border-left-width:8px; border-radius:.75rem; background:#fff; padding:.75rem 1rem}
     .event-left-oncological_visit{border-left-color:var(--color-dark-sage)}
@@ -224,6 +225,10 @@
             <option value="ALL">Tutti i bracci</option>
           </select>
 
+          <button id="tlSpecialEventsBtn" type="button" aria-haspopup="dialog" aria-controls="tlSpecialEventsDialog"
+                  class="inline-flex items-center gap-2 text-sm bg-white border border-slate-200 text-slate-700 font-semibold px-3 py-2 rounded-lg hover:bg-slate-50 disabled:opacity-50">
+            Eventi speciali <span id="tlSpecialEventsCount" class="rounded-full bg-slate-100 px-2 text-xs">0</span>
+          </button>
           <!-- Bottone apri/chiudi pannello destro (visibile bene su desktop) -->
           <button id="tlToggleSideBtn"
                   class="hidden lg:inline-flex items-center gap-2 bg-white border border-slate-200 text-slate-700 font-semibold px-4 py-2 rounded-lg hover:bg-slate-50 transition-colors shadow-sm">
@@ -245,7 +250,7 @@
       <div class="bg-white border border-slate-200 p-6 rounded-2xl shadow-sm">
         <div class="flex items-center justify-between mb-3">
           <h2 class="text-lg font-bold" style="color: #134e4a;">Piano eventi</h2>
-          <span id="tlNoEventsMsg" class="text-sm text-gray-500 hidden">Nessun evento salvato.</span>
+          <span id="tlNoEventsMsg" class="text-sm text-gray-500 hidden">Nessun evento programmato.</span>
         </div>
         <div id="tlEventsList" class="space-y-3"></div>
       </div>
@@ -272,7 +277,7 @@
           </div>
 
           <div class="md:col-span-2">
-            <label class="block text-sm font-medium text-slate-700">Note (opzionale)</label>
+            <label id="evNotesLabel" for="evNotes" class="block text-sm font-medium text-slate-700">Note (opzionale)</label>
             <textarea id="evNotes" class="mt-1 p-2 w-full border border-slate-200 rounded-lg bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-400"></textarea>
           </div>
 
@@ -298,6 +303,10 @@
             <p class="text-xs text-slate-400 mt-1">Se non selezioni nulla → evento valido per tutti i bracci.</p>
           </div>
 
+          <div class="md:col-span-2 flex items-center gap-2">
+            <input id="evSpecial" type="checkbox" class="rounded text-emerald-500 focus:ring-emerald-400">
+            <label for="evSpecial" class="text-sm text-slate-700">Evento speciale: condizione clinica, senza giorno fisso</label>
+          </div>
           <!-- toggle -->
           <div class="md:col-span-2 flex items-center gap-2">
             <input id="evOneShot" type="checkbox" class="rounded text-emerald-500 focus:ring-emerald-400">
@@ -403,6 +412,16 @@
   </section>
 </div>
 
+<dialog id="tlSpecialEventsDialog" aria-labelledby="tlSpecialEventsTitle" class="w-[min(960px,94vw)] max-h-[85vh] rounded-2xl border border-slate-200 p-0 shadow-xl">
+  <div class="flex items-center justify-between gap-4 border-b border-slate-200 px-5 py-4">
+    <h2 id="tlSpecialEventsTitle" class="text-lg font-bold text-teal-900">Eventi speciali</h2>
+    <button id="tlSpecialEventsClose" type="button" class="rounded-lg border border-slate-200 px-3 py-2 text-sm">Chiudi</button>
+  </div>
+  <div class="p-5 overflow-y-auto max-h-[68vh]">
+    <p class="text-sm text-slate-600 mb-4">Attività attivate da una condizione clinica; azioni e tempi sono indicati in ciascun riquadro.</p>
+    <div id="tlSpecialEventsList" class="grid grid-cols-1 md:grid-cols-2 gap-3"></div>
+  </div>
+</dialog>
 <!-- Modale password (usata solo per entrare/uscire dalla modalità modifica) -->
 <div id="tlPasswordModal" class="fixed inset-0 hidden items-center justify-center z-[200]" style="background-color: rgba(15,23,42,0.45);">
   <div class="bg-white border border-slate-200 p-6 rounded-2xl shadow-2xl w-80">
@@ -604,7 +623,9 @@
 
     const oneShot = ev.one_shot === true;
 
-    if (oneShot) {
+    if (isSpecialEvent(ev)) {
+      if (!String(ev.notes || "").trim()) return `Evento #${idx+1}: specifica condizione, azioni e tempi nelle note`;
+    } else if (oneShot) {
       if (!Number.isInteger(ev.at_day) || ev.at_day < -2 || ev.at_day === 0) {
         return `Evento #${idx+1}: one_shot=true ma at_day non valido (usa >= 1 per il trattamento, -1 o -2 per screening; il giorno 0 non esiste)`;
       }
@@ -641,7 +662,7 @@
 
       // Applica logica pre-terapia solo se l'evento non ha già un at_day esplicito nel JSON
       const hasExplicitDay = ev.one_shot === true && Number.isInteger(ev.at_day);
-      if (!hasExplicitDay && isPreTherapy(ev)) {
+      if (!hasExplicitDay && !isSpecialEvent(ev) && isPreTherapy(ev)) {
         ev.one_shot = true;
         const armCodes = Array.isArray(ev.arm_codes) && ev.arm_codes.length ? ev.arm_codes : ["ALL"];
         if (armCodes.includes("ALL")) {
@@ -698,6 +719,13 @@
   /* -------------- DOM refs -------------- */
   const tlTimeline = document.getElementById("tlTimeline");
   const tlEventsList = document.getElementById("tlEventsList");
+  const tlSpecialEventsBtn = document.getElementById("tlSpecialEventsBtn");
+  const tlSpecialEventsCount = document.getElementById("tlSpecialEventsCount");
+  const tlSpecialEventsDialog = document.getElementById("tlSpecialEventsDialog");
+  const tlSpecialEventsList = document.getElementById("tlSpecialEventsList");
+  const {isSpecialEvent, partitionEvents} = globalThis.TrialsTimelineSchedule;
+  tlSpecialEventsBtn.addEventListener("click", () => tlSpecialEventsDialog.showModal());
+  document.getElementById("tlSpecialEventsClose").addEventListener("click", () => tlSpecialEventsDialog.close());
   const tlNoEventsMsg = document.getElementById("tlNoEventsMsg");
   const tlEditToggleBtn = document.getElementById("tlEditToggleBtn");
   const tlTotalWeeks = document.getElementById("tlTotalWeeks");
@@ -719,6 +747,7 @@
   const evWindowBeforeR = document.getElementById("evWindowBeforeR");
   const evWindowAfterR  = document.getElementById("evWindowAfterR");
   const evOneShot = document.getElementById("evOneShot");
+  const evSpecial = document.getElementById("evSpecial");
   const evAtDay = document.getElementById("evAtDay");
   const evRepeatEveryDays = document.getElementById("evRepeatEveryDays");
   const evStartDay = document.getElementById("evStartDay");
@@ -900,7 +929,7 @@
   let _editMode = false;
   let _pendingAction = null;
   let _selectedDay = null;
-  let _editingEvent = null; // se non null → siamo in modifica (DELETE+POST)
+  let _editingEvent = null; // evento aggiornato mantenendo identita e personalizzazioni
   let _cycleWeeksDb = null; // valore cycle_weeks letto dal DB
   let _totalWeeksDb = null;
   let _totalWeeksEdited = false;
@@ -1146,7 +1175,7 @@
 
     if (ev.one_shot) {
       const d = ev.at_day;
-      if (d == null) return "Tempi e condizioni descritti nelle note";
+      if (d == null) return "Al verificarsi della condizione indicata";
       if (d === -2) return `Fase: Arruolamento${winText}`;
       if (d === -1) return `Fase: Randomizzazione${winText}`;
       const w = Math.ceil(d / 7);            // settimana 1-based (es. giorno 1-7 = sett 1)
@@ -1162,12 +1191,13 @@
 
   function renderEventsList() {
     tlEventsList.innerHTML = "";
-    if (!_events.length) {
-      tlNoEventsMsg.classList.remove("hidden");
-      return;
-    }
-    tlNoEventsMsg.classList.add("hidden");
+    tlSpecialEventsList.innerHTML = "";
     const visibleEvents = _events.filter(eventVisibleForArm);
+    const groups = partitionEvents(visibleEvents);
+    tlNoEventsMsg.classList.toggle("hidden", groups.scheduled.length > 0);
+    tlSpecialEventsCount.textContent = String(groups.special.length);
+    tlSpecialEventsBtn.disabled = groups.special.length === 0;
+    if (!groups.special.length && tlSpecialEventsDialog.open) tlSpecialEventsDialog.close();
     visibleEvents.forEach(ev => {
       const card = document.createElement("div");
       card.className = `event-card event-left-${ev.event_type}`;
@@ -1195,13 +1225,13 @@
           }
         </div>
         ${ev.notes ? `<div class="mt-2 text-[13px] leading-relaxed text-gray-700 whitespace-pre-line">${escapeHtml(ev.notes)}</div>` : ""}
-        ${ev.indications ? `<div class="mt-1 text-xs text-gray-500"><strong>Indicazioni:</strong> ${escapeHtml(ev.indications)}</div>` : ""}
+        ${ev.indications && ev.indications.trim() !== "Programmazione dal protocollo: tempi relativi." ? `<div class="mt-1 text-xs text-gray-500"><strong>Indicazioni:</strong> ${escapeHtml(ev.indications)}</div>` : ""}
       `;
-      tlEventsList.appendChild(card);
+      (isSpecialEvent(ev) ? tlSpecialEventsList : tlEventsList).appendChild(card);
     });
   }
 
-  const { makeSchedule, planTimelineView } = globalThis.TrialsTimelineSchedule;
+  const { makeSchedule, planTimelineView, makeWeekLanes, isDailyTherapy, compactDailyTherapies } = globalThis.TrialsTimelineSchedule;
 
   function renderTimeline() {
     const pendingClear = _editMode && _totalWeeksCleared;
@@ -1210,11 +1240,13 @@
     tlTotalWeeks.value = pendingClear ? "" : view.hasGrid ? String(total) : "";
     const summary = document.getElementById("tlRangeSummary");
     if (summary) summary.textContent = view.hasGrid
-      ? `${view.sourceDuration ? "Settimane" : "Finestra di consultazione: settimane"} 1–${total}. ${!view.sourceDuration ? "Durata del protocollo non specificata; questa vista non ne stabilisce la fine. " : ""}${_durationSummary || "Le condizioni di interruzione seguono il protocollo."} Le scadenze relative o di calendario sono descritte nel piano eventi.`
+      ? `${view.sourceDuration ? "Settimane" : "Finestra di consultazione: settimane"} 1–${total}. ${!view.sourceDuration ? "Durata del protocollo non specificata; questa vista non ne stabilisce la fine. " : ""}${_durationSummary || "Le condizioni di interruzione seguono il protocollo."} Consulta gli eventi speciali per le attività condizionali.`
       : `Durata e calendario settimanale non specificati. ${_durationSummary || "Le attività e le condizioni sono descritte nel piano eventi."}`;
     const cycleWeeks = Math.max(1, parseInt(tlCycleWeeks.value || "4", 10));
     const visibleEvents = _events.filter(eventVisibleForArm);
-    const {byDay, windows} = makeSchedule(visibleEvents, total);
+    const fullSchedule = makeSchedule(visibleEvents, total);
+    const {byDay, windows} = _editMode ? fullSchedule : compactDailyTherapies(fullSchedule, _overrides);
+    if (summary && !_editMode && visibleEvents.some(isDailyTherapy)) summary.textContent += " Terapie quotidiane richiamate all’avvio e alle visite; assunzione ogni giorno secondo le indicazioni.";
 
     const invalidZero = _events.filter(ev => ev.at_day === 0 || ev.start_day === 0).length;
     if (summary && invalidZero) summary.textContent += ` Attenzione: ${invalidZero} eventi preesistenti usano il giorno 0 e richiedono verifica; i dati originali sono conservati.`;
@@ -1376,31 +1408,8 @@
         wlab.textContent = `${w + 1}`;  // settimane 1-based
         row.appendChild(wlab);
 
-        // 1) Calcolo ordine “lane” per QUESTA settimana (w)
         const weekStartDay = w * 7;
-        const weekEndDay = weekStartDay + 6;
-
-        // raccoglie tutte le occorrenze che toccano questa settimana (main o window)
-        const weekEntries = [];
-        for (let d = weekStartDay; d <= weekEndDay; d++) {
-          (byDay.get(d) || []).forEach(x => weekEntries.push({ day: d, ...x }));
-          (windows.get(d) || []).forEach(x => weekEntries.push({ day: d, ...x }));
-        }
-
-        // mappa univoca per occKey (eventoId:occDay)
-        const laneMap = new Map();
-        weekEntries.forEach(x => {
-          if (!laneMap.has(x.occKey)) laneMap.set(x.occKey, { ev: x.ev, occDay: x.occDay, occKey: x.occKey });
-        });
-
-        // ordine stabile: prima per giorno occorrenza, poi per tipo, poi per titolo
-        const laneOrder = Array.from(laneMap.values()).sort((a,b) => {
-          if (a.occDay !== b.occDay) return a.occDay - b.occDay;
-          const ta = (a.ev.event_type || ""), tb = (b.ev.event_type || "");
-          if (ta !== tb) return ta.localeCompare(tb);
-          const na = (a.ev.title || ""), nb = (b.ev.title || "");
-          return na.localeCompare(nb);
-        });
+        const laneOrder = makeWeekLanes({byDay, windows}, weekStartDay);
 
         // 2) Disegno le 7 celle: ognuna contiene TUTTE le lane in quell’ordine
         for (let dow=0; dow<7; dow++){
@@ -1413,17 +1422,8 @@
           const lanesWrap = document.createElement("div");
           lanesWrap.className = "daylanes";
 
-          // cosa c’è oggi per ciascuna lane
-          const todays = new Map();
-          (windows.get(dayIndex) || []).forEach(x => {
-            if (!todays.has(x.occKey)) todays.set(x.occKey, x); // win
-          });
-          (byDay.get(dayIndex) || []).forEach(x => {
-            todays.set(x.occKey, x); // main (priorità)
-          });
-
           laneOrder.forEach(l => {
-            const hit = todays.get(l.occKey);
+            const hit = l.byDay.get(dayIndex);
 
             const bar = document.createElement("div");
             bar.className = "lane " + (hit ? (hit.kind === "main" ? "lane-main" : "lane-win") : "lane-empty");
@@ -1443,7 +1443,7 @@
               const title = effectiveField(l.ev, ov, "title") || eventTitle(l.ev);
               const notes = effectiveField(l.ev, ov, "notes") || "";
 
-              bar.textContent = title;
+              bar.textContent = !_editMode && isDailyTherapy(l.ev) ? `${title} • ogni giorno` : title;
               bar.title = notes ? `${title}\nNote: ${notes}` : title;
 
               bar.style.cursor = "pointer";
@@ -1593,7 +1593,13 @@
 
   /* -------------- UI: toggle modalità (singolo/ricorrente) -------------- */
   function toggleMode(){
-    if (evOneShot.checked){
+    evOneShot.disabled = evSpecial.checked;
+    document.getElementById("evNotesLabel").textContent = evSpecial.checked ? "Condizione, azioni e tempi" : "Note (opzionale)";
+    if (evSpecial.checked) {
+      evOneShot.checked = true;
+      evSingleWrap.classList.add("hidden");
+      evRecurringWrap.classList.add("hidden");
+    } else if (evOneShot.checked){
       evSingleWrap.classList.remove("hidden");
       evRecurringWrap.classList.add("hidden");
     } else {
@@ -1602,6 +1608,7 @@
     }
   }
   evOneShot.addEventListener("change", toggleMode);
+  evSpecial.addEventListener("change", toggleMode);
   toggleMode(); // default: ricorrente
 
   // Impedisce l'inserimento o la selezione del Giorno 0 (passando da -1 a 1 e viceversa)
@@ -1632,6 +1639,7 @@
     evNotes.value = "";
     evIndications.value = "";
     if (evBilling) evBilling.value = "";
+    evSpecial.checked = false;
     evOneShot.checked = false;
     evAtDay.value = "";
     evRepeatEveryDays.value = "";
@@ -1660,7 +1668,11 @@
     };
     payload.arm_codes = getSelectedArmCodesFromForm();
 
-    if (evOneShot.checked){
+    if (evSpecial.checked) {
+      if (!payload.notes.trim()) { alert("Indica nelle note la condizione, le azioni e i tempi."); return; }
+      payload.one_shot = true;
+      for (const key of ["at_day", "repeat_every_days", "start_day", "stop_day", "window_before_days", "window_after_days", "window_days"]) payload[key] = null;
+    } else if (evOneShot.checked){
       const atDay = parseInt(evAtDay.value ?? "",10);
       if (!Number.isInteger(atDay) || atDay < -2 || atDay === 0){
         alert("Inserisci un giorno valido (Giorno 1 o superiore per il trattamento, oppure -1 o -2 per screening/randomizzazione). Il giorno 0 non esiste.");
@@ -1700,12 +1712,10 @@
       payload.window_days = null; // (legacy)
     }
 
-    // UPDATE: delete + post
+    // Aggiorna lo stesso evento, conservando identita e override delle occorrenze.
     if (_editingEvent) {
-      const okDel = await deleteEvent(_editingEvent.id);
-      if (!okDel) return;
-      const okPost = await createEvent(payload);
-      if (!okPost) return;
+      const response = await authFetch(`/api/timeline/${_editingEvent.id}`, {method:"PATCH", headers:{"Content-Type":"application/json"}, body:JSON.stringify(payload)});
+      if (!response.ok) { alert("Aggiornamento non riuscito; evento originale conservato."); return; }
       resetForm();
       await loadEvents();
       return;
@@ -1719,7 +1729,7 @@
   });
 
   // azioni su lista eventi
-  tlEventsList.addEventListener("click", async (e) => {
+  async function onEventListClick(e) {
     if (e.target.closest(".tlDeleteBtn")) {
       if (!_editMode) return;
       const id = e.target.closest(".tlDeleteBtn").getAttribute("data-id");
@@ -1730,7 +1740,7 @@
     if (e.target.closest(".tlEditBtn")) {
       if (!_editMode) return;
       const id = e.target.closest(".tlEditBtn").getAttribute("data-id");
-      const ev = _events.find(x => x.id === id);
+      const ev = _events.find(x => String(x.id) === id);
       if (!ev) return;
 
       _editingEvent = ev;
@@ -1743,7 +1753,9 @@
       evNotes.value = ev.notes || "";
       evIndications.value = ev.indications || "";
       if (evBilling) evBilling.value = ev.billing || "";
+      evSpecial.checked = isSpecialEvent(ev);
       evOneShot.checked = !!ev.one_shot;
+      if (tlSpecialEventsDialog.open) tlSpecialEventsDialog.close();
       toggleMode();
       // ✅ Pre-seleziona i bracci nel form
       if (evArmsWrap) {
@@ -1781,7 +1793,9 @@
         evWindowAfterR.value  = wa ?? "";
       }
     }
-  });
+  }
+  tlEventsList.addEventListener("click", onEventListClick);
+  tlSpecialEventsList.addEventListener("click", onEventListClick);
 
   tlTotalWeeks.addEventListener("change", () => {
     if (!tlTotalWeeks.value.trim()) {
@@ -1825,6 +1839,7 @@
     const dayIndex = parseInt(cell.dataset.dayIndex, 10);
     if (Number.isInteger(dayIndex)) {
       _selectedDay = dayIndex;
+      evSpecial.checked = false;
       evOneShot.checked = true;
       toggleMode();
       evAtDay.value = _selectedDay >= 0 ? _selectedDay + 1 : _selectedDay;

@@ -31,7 +31,7 @@ export function validateImport(body) {
     if (!['oncological_visit','blood_test','radiology','therapy','custom'].includes(ev.event_type) || !ev.title || typeof ev.one_shot !== 'boolean') throw new Error('Evento non valido');
     if (!Array.isArray(ev.arm_codes) || !ev.arm_codes.length || ev.arm_codes.some(c=>!codes.has(c))) throw new Error('Braccio evento non valido');
     for (const key of ['at_day','repeat_every_days','start_day','stop_day','window_before_days','window_after_days','window_days']) if (ev[key] != null && !Number.isInteger(ev[key])) throw new Error(`Giorno non intero: ${key}`);
-    const descriptive=ev.one_shot && ev.at_day == null && ev.indications?.startsWith('Programmazione dal protocollo:') && !!ev.notes;
+    const descriptive=ev.one_shot === true && ev.at_day === null && ev.repeat_every_days == null && ev.start_day == null && ev.stop_day == null && !!String(ev.notes || '').trim();
     if (!descriptive && (ev.one_shot ? !Number.isInteger(ev.at_day) || ev.at_day===0 : !Number.isInteger(ev.start_day) || ev.start_day<1 || !(ev.repeat_every_days > 0))) throw new Error('Temporizzazione evento incompleta');
     if (!ev.one_shot && ev.stop_day != null && ev.stop_day < ev.start_day) throw new Error('Fine evento prima dell’inizio');
   }

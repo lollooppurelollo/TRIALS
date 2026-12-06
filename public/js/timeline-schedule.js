@@ -2,6 +2,13 @@
   'use strict';
   const positive = n => Number.isSafeInteger(n) && n > 0;
   const margin = (event, side) => Math.max(0, Number.parseInt(event[side] ?? event.window_days ?? 0, 10) || 0);
+  function isSpecialEvent(event) {
+    return event.one_shot === true && event.at_day === null &&
+      event.repeat_every_days == null && event.start_day == null && event.stop_day == null;
+  }
+  function partitionEvents(events) {
+    return {scheduled: events.filter(event => !isSpecialEvent(event)), special: events.filter(isSpecialEvent)};
+  }
   function lastScheduledDay(event) {
     if (event.one_shot) return positive(event.at_day) ? event.at_day : null;
     if (!positive(event.start_day) || !positive(event.repeat_every_days)) return null;
@@ -60,5 +67,67 @@
     }
     return {byDay,windows};
   }
-  root.TrialsTimelineSchedule = Object.freeze({lastScheduledDay,requiredWeeks,resolveWeeks,planTimelineView,weekForDay,makeSchedule});
+  function makeWeekLanes(schedule, weekStartDay) {
+    const occurrences = new Map();
+    for (let day = weekStartDay; day < weekStartDay + 7; day++) {
+      for (const entry of [...(schedule.windows.get(day) || []), ...(schedule.byDay.get(day) || [])]) {
+        let occurrence = occurrences.get(entry.occKey);
+        if (!occurrence) {
+          occurrence = {ev: entry.ev, occDay: entry.occDay, first: day, last: day, byDay: new Map()};
+          occurrences.set(entry.occKey, occurrence);
+        }
+        occurrence.last = day;
+        const existing = occurrence.byDay.get(day);
+        if (!existing || entry.kind === 'main') occurrence.byDay.set(day, entry);
+      }
+    }
+    const groups = new Map();
+    for (const occurrence of occurrences.values()) {
+      const group = groups.get(occurrence.ev) || [];
+      group.push(occurrence);
+      groups.set(occurrence.ev, group);
+    }
+    const lanes = [];
+    for (const [ev, group] of groups) {
+      const eventLanes = [];
+      group.sort((a, b) => a.first - b.first || a.occDay - b.occDay);
+      for (const occurrence of group) {
+        // Riusa la riga per lo stesso evento solo quando le finestre non si sovrappongono.
+        let lane = eventLanes.find(candidate => candidate.last < occurrence.first);
+        if (!lane) {
+          lane = {ev, occDay: occurrence.occDay, last: occurrence.last, byDay: new Map()};
+          eventLanes.push(lane);
+        }
+        lane.last = occurrence.last;
+        for (const [day, entry] of occurrence.byDay) lane.byDay.set(day, entry);
+      }
+      lanes.push(...eventLanes);
+    }
+    return lanes.sort((a, b) => a.occDay - b.occDay ||
+      String(a.ev.event_type || '').localeCompare(String(b.ev.event_type || '')) ||
+      String(a.ev.title || '').localeCompare(String(b.ev.title || '')));
+  }
+  function isDailyTherapy(event) {
+    return event.event_type === 'therapy' && !event.one_shot && event.repeat_every_days === 1;
+  }
+  function compactDailyTherapies(schedule, overrides = []) {
+    const arms = ev => Array.isArray(ev.arm_codes) && ev.arm_codes.length ? ev.arm_codes : ['ALL'];
+    const compatible = (a, b) => {
+      const aa = arms(a), bb = arms(b);
+      return aa.includes('ALL') || bb.includes('ALL') || aa.some(code => bb.includes(code));
+    };
+    const keep = entry => {
+      if (!isDailyTherapy(entry.ev)) return true;
+      // L'avvio e le personalizzazioni restano visibili anche in assenza di una visita.
+      if (entry.occDay === entry.ev.start_day - 1 || overrides.some(o =>
+        String(o.event_id) === String(entry.ev.id) && o.day_index === entry.occDay)) return true;
+      return (schedule.byDay.get(entry.occDay) || []).some(visit =>
+        visit.ev.event_type === 'oncological_visit' && compatible(entry.ev, visit.ev));
+    };
+    const filter = map => new Map([...map].map(([day, entries]) => [day, entries.filter(keep)])
+      .filter(([, entries]) => entries.length));
+    // Solo una proiezione della vista: ricorrenze, giorni e dati originali restano intatti.
+    return {byDay: filter(schedule.byDay), windows: filter(schedule.windows)};
+  }
+  root.TrialsTimelineSchedule = Object.freeze({isSpecialEvent,partitionEvents,lastScheduledDay,requiredWeeks,resolveWeeks,planTimelineView,weekForDay,makeSchedule,makeWeekLanes,isDailyTherapy,compactDailyTherapies});
 })(globalThis);
