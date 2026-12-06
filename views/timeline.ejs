@@ -1231,7 +1231,7 @@
     });
   }
 
-  const { makeSchedule, planTimelineView, makeWeekLanes, isDailyTherapy, compactDailyTherapies } = globalThis.TrialsTimelineSchedule;
+  const { makeSchedule, planTimelineView } = globalThis.TrialsTimelineSchedule;
 
   function renderTimeline() {
     const pendingClear = _editMode && _totalWeeksCleared;
@@ -1244,9 +1244,7 @@
       : `Durata e calendario settimanale non specificati. ${_durationSummary || "Le attività e le condizioni sono descritte nel piano eventi."}`;
     const cycleWeeks = Math.max(1, parseInt(tlCycleWeeks.value || "4", 10));
     const visibleEvents = _events.filter(eventVisibleForArm);
-    const fullSchedule = makeSchedule(visibleEvents, total);
-    const {byDay, windows} = _editMode ? fullSchedule : compactDailyTherapies(fullSchedule, _overrides);
-    if (summary && !_editMode && visibleEvents.some(isDailyTherapy)) summary.textContent += " Terapie quotidiane richiamate all’avvio e alle visite; assunzione ogni giorno secondo le indicazioni.";
+    const {byDay, windows} = makeSchedule(visibleEvents, total);
 
     const invalidZero = _events.filter(ev => ev.at_day === 0 || ev.start_day === 0).length;
     if (summary && invalidZero) summary.textContent += ` Attenzione: ${invalidZero} eventi preesistenti usano il giorno 0 e richiedono verifica; i dati originali sono conservati.`;
@@ -1408,8 +1406,31 @@
         wlab.textContent = `${w + 1}`;  // settimane 1-based
         row.appendChild(wlab);
 
+        // 1) Calcolo ordine “lane” per QUESTA settimana (w)
         const weekStartDay = w * 7;
-        const laneOrder = makeWeekLanes({byDay, windows}, weekStartDay);
+        const weekEndDay = weekStartDay + 6;
+
+        // raccoglie tutte le occorrenze che toccano questa settimana (main o window)
+        const weekEntries = [];
+        for (let d = weekStartDay; d <= weekEndDay; d++) {
+          (byDay.get(d) || []).forEach(x => weekEntries.push({ day: d, ...x }));
+          (windows.get(d) || []).forEach(x => weekEntries.push({ day: d, ...x }));
+        }
+
+        // mappa univoca per occKey (eventoId:occDay)
+        const laneMap = new Map();
+        weekEntries.forEach(x => {
+          if (!laneMap.has(x.occKey)) laneMap.set(x.occKey, { ev: x.ev, occDay: x.occDay, occKey: x.occKey });
+        });
+
+        // ordine stabile: prima per giorno occorrenza, poi per tipo, poi per titolo
+        const laneOrder = Array.from(laneMap.values()).sort((a,b) => {
+          if (a.occDay !== b.occDay) return a.occDay - b.occDay;
+          const ta = (a.ev.event_type || ""), tb = (b.ev.event_type || "");
+          if (ta !== tb) return ta.localeCompare(tb);
+          const na = (a.ev.title || ""), nb = (b.ev.title || "");
+          return na.localeCompare(nb);
+        });
 
         // 2) Disegno le 7 celle: ognuna contiene TUTTE le lane in quell’ordine
         for (let dow=0; dow<7; dow++){
@@ -1422,8 +1443,17 @@
           const lanesWrap = document.createElement("div");
           lanesWrap.className = "daylanes";
 
+          // cosa c’è oggi per ciascuna lane
+          const todays = new Map();
+          (windows.get(dayIndex) || []).forEach(x => {
+            if (!todays.has(x.occKey)) todays.set(x.occKey, x); // win
+          });
+          (byDay.get(dayIndex) || []).forEach(x => {
+            todays.set(x.occKey, x); // main (priorità)
+          });
+
           laneOrder.forEach(l => {
-            const hit = l.byDay.get(dayIndex);
+            const hit = todays.get(l.occKey);
 
             const bar = document.createElement("div");
             bar.className = "lane " + (hit ? (hit.kind === "main" ? "lane-main" : "lane-win") : "lane-empty");
@@ -1443,7 +1473,7 @@
               const title = effectiveField(l.ev, ov, "title") || eventTitle(l.ev);
               const notes = effectiveField(l.ev, ov, "notes") || "";
 
-              bar.textContent = !_editMode && isDailyTherapy(l.ev) ? `${title} • ogni giorno` : title;
+              bar.textContent = title;
               bar.title = notes ? `${title}\nNote: ${notes}` : title;
 
               bar.style.cursor = "pointer";
