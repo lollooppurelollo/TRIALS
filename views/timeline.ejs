@@ -1225,7 +1225,7 @@
           }
         </div>
         ${ev.notes ? `<div class="mt-2 text-[13px] leading-relaxed text-gray-700 whitespace-pre-line">${escapeHtml(ev.notes)}</div>` : ""}
-        ${ev.indications && ev.indications.trim() !== "Programmazione dal protocollo: tempi relativi." ? `<div class="mt-1 text-xs text-gray-500"><strong>Indicazioni:</strong> ${escapeHtml(ev.indications)}</div>` : ""}
+        ${ev.indications ? `<div class="mt-1 text-xs text-gray-500"><strong>Indicazioni:</strong> ${escapeHtml(ev.indications)}</div>` : ""}
       `;
       (isSpecialEvent(ev) ? tlSpecialEventsList : tlEventsList).appendChild(card);
     });
