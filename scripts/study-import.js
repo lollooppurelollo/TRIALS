@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import {normalizeProfiles} from '../lib/study-eligibility.js';
 
 export const normalize = value => String(value ?? '').normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^a-z0-9]/g, '');
 const empty = value => value == null || value === '' || (Array.isArray(value) && !value.length) || (typeof value === 'object' && !Array.isArray(value) && !Object.keys(value).length);
@@ -8,7 +9,7 @@ export function canonical(value) {
   return value;
 }
 export const digest = value => createHash('sha256').update(JSON.stringify(canonical(value))).digest('hex');
-const FIELDS = new Set(['title','subtitle','study_code','clinical_areas','specific_clinical_areas','further_specifics','treatment_setting','min_treatment_line','max_treatment_line','cycle_weeks','total_weeks','study_type','pi_contacts','status','criteria']);
+const FIELDS = new Set(['title','subtitle','study_code','clinical_areas','specific_clinical_areas','further_specifics','treatment_setting','eligibility_profiles','min_treatment_line','max_treatment_line','cycle_weeks','total_weeks','study_type','pi_contacts','status','criteria']);
 const STATUSES = new Set(['attivo','in_attivazione','arruolamento_terminato']);
 const TYPES = new Set(['Osservazionale','Interventistico senza farmaco','Interventistico con farmaco']);
 const EVENT_FIELDS = ['event_type','title','notes','indications','billing','arm_codes','one_shot','at_day','repeat_every_days','start_day','stop_day','window_before_days','window_after_days','window_days'];
@@ -17,6 +18,7 @@ export const eventIdentity = event => digest(Object.fromEntries(EVENT_FIELDS.map
 export function validateImport(body) {
   if (!body || typeof body !== 'object') throw new Error('Payload richiesto');
   if (!/^[a-zA-Z0-9._-]{3,160}$/.test(body.source_key || '')) throw new Error('source_key non valido');
+  if (body.study) normalizeProfiles(body.study);
   if (!body.study || !String(body.study.title || '').trim()) throw new Error('Titolo richiesto');
   for (const key of Object.keys(body.study)) if (!FIELDS.has(key)) throw new Error(`Campo non consentito: ${key}`);
   if (body.study.status != null && !STATUSES.has(body.study.status)) throw new Error('Stato non valido');

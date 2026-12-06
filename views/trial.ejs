@@ -70,8 +70,8 @@
 
       <!-- SETTING DEL TRATTAMENTO -->
       <div class="md:col-span-2">
-        <label class="block text-sm font-bold text-slate-800 mb-2.5">Setting del Trattamento</label>
-        <select id="studyTreatmentSetting" class="sr-only" required>
+        <label class="block text-sm font-bold text-slate-800 mb-2.5">Setting del Trattamento <span class="text-xs font-normal">(selezione multipla)</span></label>
+        <select id="studyTreatmentSetting" multiple class="sr-only" required>
           <option value="" disabled selected>Seleziona un setting</option>
           <option value="Metastatico">Metastatico</option>
           <option value="Localmente Avanzato">Localmente Avanzato</option>
@@ -81,6 +81,10 @@
         <div id="studyTreatmentSettingCardGrid" class="grid grid-cols-2 sm:grid-cols-4 gap-3"></div>
       </div>
 
+      <div class="md:col-span-2">
+        <button type="button" id="configureEligibility" class="text-sm font-bold text-emerald-800 underline">Configura combinazioni diverse per area o coorte</button>
+        <div id="eligibilityEditor" class="hidden space-y-3 mt-3"></div>
+      </div>
       <!-- LINEA DI TRATTAMENTO -->
       <div id="studyTreatmentLineContainer" class="hidden">
         <label class="block text-sm font-medium text-slate-700">Linea di Trattamento (min-max)</label>

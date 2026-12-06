@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import vm from 'node:vm';
+import '../public/js/study-eligibility.js';
 const source=await fs.readFile(new URL('../public/js/client.js',import.meta.url),'utf8');
 const applyCode=source.slice(source.indexOf('    function setMultiSelectValues('),source.indexOf('    const areaPrefixes ='));
 const field=()=>({value:''});
@@ -11,7 +12,9 @@ function setup(){
  area.options=['Mammella','Polmone'].map(value=>({value,selected:false}));specific.options=['Luminali','TNBC'].map(value=>({value,selected:false}));
  for(const select of [area,specific])Object.defineProperty(select,'selectedOptions',{get:()=>select.options.filter(o=>o.selected)});
  const settingGrid={},input=Object.fromEntries(['studyTitleInput','studySubtitleInput','studyCodeInput','studyTreatmentSettingSelect','minTreatmentLineInput','maxTreatmentLineInput','studyInternalNotesInput','studyPiContactsInput','studyStatusSelect','studyTypeSelect','studyArmsCount'].map(k=>[k,field()]));
- const context=vm.createContext({...input,window:{},document:{getElementById:id=>id==='studyTreatmentSettingCardGrid'?settingGrid:null,createElement:()=>({innerHTML:''})},
+ input.studyTreatmentSettingSelect.options=globalThis.TrialsEligibility.SETTINGS.map(value=>({value,selected:false}));
+ Object.defineProperty(input.studyTreatmentSettingSelect,'value',{get(){return this.options.find(o=>o.selected)?.value||'';},set(v){this.options.forEach(o=>o.selected=o.value===v);}});
+ const context=vm.createContext({...input,eligibility:globalThis.TrialsEligibility,window:{},document:{getElementById:id=>id==='studyTreatmentSettingCardGrid'?settingGrid:null,createElement:()=>({innerHTML:''})},
   studyClinicalAreasSelect:area,studySpecificClinicalAreasSelect:specific,studySpecificClinicalAreaContainer:{classList:classes()},studyTreatmentLineContainer:{classList:classes()},
   criteriaListDiv:{innerHTML:''},armsList:{innerHTML:'',appendChild(){}},studyArmsContainer:{classList:classes()},
   updateSpecificAreasDropdown:areas=>calls.areas.push([...areas]),renderVisualSettingSelector:(_select,_grid,areas)=>calls.renderAreas=[...areas],

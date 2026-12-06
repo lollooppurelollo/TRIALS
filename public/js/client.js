@@ -1,4 +1,5 @@
 document.addEventListener("DOMContentLoaded", () => {
+    const eligibility = globalThis.TrialsEligibility;
     // Mappa delle aree cliniche specifiche
     const specificClinicalAreasMap = {
         Mammella: ["HER2 positive", "Luminali", "TNBC"],
@@ -896,22 +897,24 @@ document.addEventListener("DOMContentLoaded", () => {
 
         const subtitle = String(study.subtitle ?? "").trim();
 
-        const clinical_areas = normalizeClinicalAreas(study.clinical_areas);
+        const parsedEligibility = Array.isArray(study.eligibility_profiles) ? eligibility.normalizeProfiles(study) : null;
+        const clinical_areas = normalizeClinicalAreas(parsedEligibility?.clinical_areas || study.clinical_areas);
         if (clinical_areas.length === 0) {
             throw new Error(
                 "Manca o non è valida 'clinical_areas' (deve usare le opzioni della tua lista).",
             );
         }
 
-        const treatment_setting = normalizeTreatmentSetting(study.treatment_setting);
-        if (!treatment_setting) {
+        const importedProfiles = parsedEligibility?.eligibility_profiles || null;
+        const treatment_setting = normalizeTreatmentSetting(study.treatment_setting) || (importedProfiles ? eligibility.settings({eligibility_profiles:importedProfiles})[0] : null);
+        if (!treatment_setting && !importedProfiles) {
             throw new Error(
                 "Manca o non è valido 'treatment_setting' (Metastatico/Localmente Avanzato/Adiuvante/Neo-adiuvante).",
             );
         }
 
         const specific_clinical_areas = normalizeSpecificAreas(
-            study.specific_clinical_areas,
+            parsedEligibility?.specific_clinical_areas || study.specific_clinical_areas,
         );
 
         const min_treatment_line =
@@ -1006,6 +1009,7 @@ document.addEventListener("DOMContentLoaded", () => {
             clinical_areas,
             specific_clinical_areas,
             treatment_setting,
+            ...(importedProfiles ? {eligibility_profiles:importedProfiles} : {}),
             min_treatment_line: Number.isNaN(min_treatment_line)
                 ? null
                 : min_treatment_line,
@@ -1083,8 +1087,7 @@ document.addEventListener("DOMContentLoaded", () => {
         if (studyTreatmentSettingSelect && studySettingGrid) {
             renderVisualSettingSelector(studyTreatmentSettingSelect, studySettingGrid, selectedAreas);
         }
-        if (studyTreatmentSettingSelect)
-            studyTreatmentSettingSelect.value = study.treatment_setting || "";
+        setMultiSelectValues(studyTreatmentSettingSelect, eligibility.settings(study));
 
         // Sincronizza lo stato visivo delle card e dei chip
         const studyAreaGrid = document.getElementById("studyClinicalAreasCardGrid");
@@ -1100,7 +1103,7 @@ document.addEventListener("DOMContentLoaded", () => {
         }
 
         // Linee
-        if (study.treatment_setting === "Metastatico") {
+        if (eligibility.settings(study).includes("Metastatico")) {
             if (studyTreatmentLineContainer)
                 studyTreatmentLineContainer.classList.remove("hidden");
             if (minTreatmentLineInput)
@@ -1186,6 +1189,7 @@ document.addEventListener("DOMContentLoaded", () => {
             const savedFS = study.further_specifics || {};
             updateStudyFurtherSpecifics(specificAreas, savedFS);
         }
+        if (typeof studyEligibilityEditor !== "undefined") studyEligibilityEditor?.load(study);
     }
 
     const areaPrefixes = {
@@ -1384,35 +1388,7 @@ document.addEventListener("DOMContentLoaded", () => {
         });
     }
 
-    /** Mappa dei setting ammessi per specifica area clinica (es. Mammella e Ginecologico non hanno Localmente Avanzato) */
-    const CLINICAL_AREA_SETTINGS = {
-        "Mammella": ["Metastatico", "Adiuvante", "Neo-adiuvante"],
-        "Ginecologico": ["Metastatico", "Adiuvante", "Neo-adiuvante"],
-        "Polmone": ["Metastatico", "Localmente Avanzato", "Adiuvante", "Neo-adiuvante"],
-        "Gastro-Intestinale": ["Metastatico", "Localmente Avanzato", "Adiuvante", "Neo-adiuvante"],
-        "Prostata e Vie Urinarie": ["Metastatico", "Localmente Avanzato", "Adiuvante", "Neo-adiuvante"],
-        "Melanoma e Cute": ["Metastatico", "Localmente Avanzato", "Adiuvante", "Neo-adiuvante"],
-        "Testa-Collo": ["Metastatico", "Localmente Avanzato", "Adiuvante", "Neo-adiuvante"],
-        "Fase 1": ["Metastatico", "Localmente Avanzato", "Adiuvante", "Neo-adiuvante"],
-        "Altro": ["Metastatico", "Localmente Avanzato", "Adiuvante", "Neo-adiuvante"],
-    };
-
-    /** Restituisce i setting disponibili per un'area (o array di aree per gli studi) */
-    function getSettingsForAreas(areaOrAreas) {
-        if (!areaOrAreas || (Array.isArray(areaOrAreas) && areaOrAreas.length === 0)) {
-            return ["Metastatico", "Localmente Avanzato", "Adiuvante", "Neo-adiuvante"];
-        }
-        const areas = Array.isArray(areaOrAreas) ? areaOrAreas : [areaOrAreas];
-        // Se TUTTE le aree selezionate escludono Localmente Avanzato (es. solo Mammella)
-        const canHaveLocAv = areas.some(a => {
-            const list = CLINICAL_AREA_SETTINGS[a];
-            return list ? list.includes("Localmente Avanzato") : true;
-        });
-        if (!canHaveLocAv) {
-            return ["Metastatico", "Adiuvante", "Neo-adiuvante"];
-        }
-        return ["Metastatico", "Localmente Avanzato", "Adiuvante", "Neo-adiuvante"];
-    }
+    function getSettingsForAreas() { return [...eligibility.SETTINGS]; }
 
     /** Inizializza i selettori visivi a schede per Setting del Trattamento in base all'area clinica */
     function renderVisualSettingSelector(selectEl, gridContainerEl, areaOrAreas = null) {
@@ -1422,7 +1398,7 @@ document.addEventListener("DOMContentLoaded", () => {
         const settings = getSettingsForAreas(areaOrAreas);
 
         // Se l'opzione attualmente selezionata non è valida per questa patologia, resettala
-        if (selectEl.value && !settings.includes(selectEl.value)) {
+        if (!selectEl.multiple && selectEl.value && !settings.includes(selectEl.value)) {
             selectEl.value = "";
             selectEl.dispatchEvent(new Event("change"));
         }
@@ -1441,7 +1417,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
         settings.forEach(setting => {
             const cfg = SETTING_CONFIG[setting];
-            const isSelected = selectEl.value === setting;
+            const isSelected = selectEl.multiple ? Array.from(selectEl.selectedOptions).some(o=>o.value===setting) : selectEl.value === setting;
 
             const card = document.createElement("button");
             card.type = "button";
@@ -1462,7 +1438,10 @@ document.addEventListener("DOMContentLoaded", () => {
             `;
 
             card.addEventListener("click", () => {
-                selectEl.value = setting;
+                if (selectEl.multiple) {
+                    const option=Array.from(selectEl.options).find(o=>o.value===setting);
+                    if(option)option.selected=!option.selected;
+                } else selectEl.value = setting;
                 selectEl.dispatchEvent(new Event("change"));
                 syncVisualSettingState(selectEl, gridContainerEl);
             });
@@ -1478,7 +1457,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
         gridContainerEl.querySelectorAll(".visual-setting-card").forEach(card => {
             const val = card.dataset.value;
-            const isSelected = val === currentVal;
+            const isSelected = selectEl.multiple ? Array.from(selectEl.selectedOptions).some(o=>o.value===val) : val === currentVal;
             const check = card.querySelector(".visual-setting-check");
 
             if (isSelected) {
@@ -1850,6 +1829,31 @@ document.addEventListener("DOMContentLoaded", () => {
         studyTypeSelect.addEventListener("change", () => syncVisualStudyTypeState(studyTypeSelect, studyTypeGrid));
     }
 
+    function readSimpleEligibility() {
+        const areas=Array.from(studyClinicalAreasSelect?.selectedOptions||[]).map(o=>o.value);
+        const specific=Array.from(studySpecificClinicalAreasSelect?.selectedOptions||[]).map(o=>o.value);
+        const settings=Array.from(studyTreatmentSettingSelect?.selectedOptions||[]).map(o=>o.value).filter(Boolean);
+        return areas.map(clinical_area=>({clinical_area,
+            specific_clinical_areas:specific.filter(v=>(specificClinicalAreasMap[clinical_area]||[]).includes(v)),
+            treatment_settings:settings,
+            min_treatment_line:minTreatmentLineInput?.value ? Number(minTreatmentLineInput.value) : null,
+            max_treatment_line:maxTreatmentLineInput?.value ? Number(maxTreatmentLineInput.value) : null
+        }));
+    }
+    const studyEligibilityEditor=window.createEligibilityEditor?.({
+        container:document.getElementById("eligibilityEditor"),button:document.getElementById("configureEligibility"),
+        subtypes:specificClinicalAreasMap,readSimple:readSimpleEligibility,
+        summaryFields:[... [studyClinicalAreasSelect,studySpecificClinicalAreasSelect,studyTreatmentSettingSelect].map(node=>node?.parentElement),studyTreatmentLineContainer],
+        onChange(profiles){
+            const summary=eligibility.normalizeProfiles({eligibility_profiles:profiles});
+            setMultiSelectValues(studyClinicalAreasSelect,summary.clinical_areas);
+            updateSpecificAreasDropdown(summary.clinical_areas,studySpecificClinicalAreasSelect,studySpecificClinicalAreaContainer);
+            setMultiSelectValues(studySpecificClinicalAreasSelect,summary.specific_clinical_areas);
+            setMultiSelectValues(studyTreatmentSettingSelect,eligibility.settings(summary));
+            updateStudyFurtherSpecifics(summary.specific_clinical_areas,collectFurtherSpecifics(document.getElementById("studyFurtherSpecificsList")));
+        }
+    });
+
     if (clinicalAreaSelect) {
         clinicalAreaSelect.addEventListener("change", (e) => {
             updateSpecificAreasDropdown(
@@ -1952,7 +1956,7 @@ document.addEventListener("DOMContentLoaded", () => {
     }
     if (studyTreatmentSettingSelect) {
         studyTreatmentSettingSelect.addEventListener("change", (e) => {
-            if (e.target.value === "Metastatico") {
+            if (Array.from(e.target.selectedOptions).some(o=>o.value==="Metastatico")) {
                 studyTreatmentLineContainer.classList.remove("hidden");
             } else {
                 studyTreatmentLineContainer.classList.add("hidden");
@@ -2049,6 +2053,7 @@ document.addEventListener("DOMContentLoaded", () => {
     function resetFormEditMode() {
         window._editingStudyId = null;
         window._formStudyArms = null;
+        studyEligibilityEditor?.reset();
         if (studyFormSubmitBtn) {
             studyFormSubmitBtn.textContent = "Salva Studio";
             studyFormSubmitBtn.style.backgroundColor = "#10b981";
@@ -2272,13 +2277,14 @@ document.addEventListener("DOMContentLoaded", () => {
                   clinical_areas: selectedClinicalAreas,
                   specific_clinical_areas: selectedSpecificClinicalAreas,
                   further_specifics: collectFurtherSpecifics(document.getElementById("studyFurtherSpecificsList")),
-                  treatment_setting: studyTreatmentSettingSelect.value,
+                  eligibility_profiles: studyEligibilityEditor?.value() || readSimpleEligibility(),
+                  treatment_setting: studyTreatmentSettingSelect.value || null,
                   min_treatment_line:
-                    studyTreatmentSettingSelect.value === "Metastatico"
+                    Array.from(studyTreatmentSettingSelect.selectedOptions).some(o=>o.value==="Metastatico")
                       ? parseInt(minTreatmentLineInput.value)
                       : null,
                   max_treatment_line:
-                    studyTreatmentSettingSelect.value === "Metastatico"
+                    Array.from(studyTreatmentSettingSelect.selectedOptions).some(o=>o.value==="Metastatico")
                       ? parseInt(maxTreatmentLineInput.value)
                       : null,
                   internal_notes: studyInternalNotesInput ? studyInternalNotesInput.value.trim() : "",
@@ -3953,20 +3959,16 @@ document.addEventListener("DOMContentLoaded", () => {
         const ca = filterClinicalAreaSelect?.value || "";
         const sca = filterSpecificClinicalAreasSelect?.value || "";
         const ts = filterTreatmentSettingSelect?.value || "";
-        if (ca) studies = studies.filter((s) => s.clinical_areas.includes(ca));
-        if (sca)
-            studies = studies.filter((s) =>
-                s.specific_clinical_areas.includes(sca),
-            );
-        if (ts) studies = studies.filter((s) => s.treatment_setting === ts);
+        studies = studies.filter(s=>eligibility.matchesScope(s,{area:ca,specific:sca,setting:ts}));
         doctorTrialListDiv.innerHTML = "";
         if (studies.length === 0) {
             doctorTrialListDiv.innerHTML = `<div class="p-6 text-center text-gray-500 bg-white rounded-xl shadow-md">Nessuno studio attivo trovato.</div>`;
             return;
         }
         const bySetting = studies.reduce((acc, s) => {
-            acc[s.treatment_setting] = acc[s.treatment_setting] || [];
-            acc[s.treatment_setting].push(s);
+            const label=ts || eligibility.settings(s,ca,sca).join(" / ") || "Setting non specificato";
+            acc[label] = acc[label] || [];
+            acc[label].push(s);
             return acc;
         }, {});
         for (const setting in bySetting) {
@@ -4148,10 +4150,10 @@ document.addEventListener("DOMContentLoaded", () => {
                 study.specific_clinical_areas || []
             ).join(", ");
         if (modalTreatmentSetting)
-            modalTreatmentSetting.textContent = study.treatment_setting || "";
+            modalTreatmentSetting.textContent = eligibility.settings(study).join(" / ") || "Non specificato";
 
         if (modalTreatmentLineContainer) {
-            if (study.treatment_setting === "Metastatico") {
+            if (eligibility.settings(study).includes("Metastatico")) {
                 modalTreatmentLineContainer.classList.remove("hidden");
                 modalTreatmentLine.textContent = `${study.min_treatment_line || "N/A"} - ${study.max_treatment_line || "N/A"}`;
             } else {
@@ -4802,19 +4804,18 @@ document.addEventListener("DOMContentLoaded", () => {
             // Esclude gli studi con arruolamento terminato (non hanno arruolamento attivo)
             if (String(study.status || "").toLowerCase() === "arruolamento_terminato") return false;
 
-            const hasArea = Array.isArray(study.clinical_areas) && study.clinical_areas.includes(selectedArea);
+            const hasArea = eligibility.scopedProfiles(study, selectedArea).length > 0;
             if (!hasArea) return false;
 
             const allSpecifics = specificClinicalAreasMap[selectedArea] || [];
             const hasRestrictedSpecs = selectedSpecifics.length > 0 && selectedSpecifics.length < allSpecifics.length;
             if (hasRestrictedSpecs) {
-                const hasSpecific = Array.isArray(study.specific_clinical_areas) &&
-                                    study.specific_clinical_areas.some(sa => selectedSpecifics.includes(sa));
+                const hasSpecific = selectedSpecifics.some(specific=>eligibility.matchesScope(study,{area:selectedArea,specific,setting:selectedSetting}));
                 if (!hasSpecific) return false;
             }
 
             if (selectedSetting) {
-                if (study.treatment_setting !== selectedSetting) return false;
+                if (!eligibility.matchesScope(study,{area:selectedArea,setting:selectedSetting})) return false;
             }
 
             if (selectedStudyType) {
@@ -4833,170 +4834,35 @@ document.addEventListener("DOMContentLoaded", () => {
         // 3. Setting (righe) — dinamici per area clinica (es. Mammella esclude Localmente Avanzato)
         const settings = selectedSetting ? [selectedSetting] : getSettingsForAreas(selectedArea);
 
+        if (columns.length === 0 && !(specificClinicalAreasMap[selectedArea] || []).length) columns = [""];
         if (columns.length === 0) {
             studyMapCanvasOuter.innerHTML = `<div style="display:flex;align-items:center;justify-content:center;height:200px;color:#94a3b8;font-size:14px;">Seleziona almeno un'area specifica</div>`;
             return;
         }
 
-        // 4. Contenitore principale (flex column = una riga per setting)
-        const wrap = document.createElement("div");
-        wrap.style.cssText = "display:flex;flex-direction:column;gap:10px;width:100%;box-sizing:border-box;";
-
-        settings.forEach(set => {
-            const sm = settingMeta[set] || { dot: "rgb(148,163,184)", bg: "rgba(248,250,252,0.8)", border: "rgb(203,213,225)", label: "rgb(71,85,105)" };
-
-            // Banda setting
-            const band = document.createElement("div");
-            band.style.cssText = `
-                background: ${sm.bg};
-                border: 1.5px solid ${sm.border};
-                border-radius: 14px;
-                padding: 10px 14px 12px 14px;
-                box-sizing: border-box;
-                display: flex;
-                flex-direction: column;
-                gap: 8px;
-            `;
-
-            // Header setting
-            const bandHdr = document.createElement("div");
-            bandHdr.style.cssText = `display:flex;align-items:center;gap:7px;margin-bottom:4px;`;
-            bandHdr.innerHTML = `
-                <span style="width:10px;height:10px;border-radius:50%;background:${sm.dot};display:inline-block;flex-shrink:0;"></span>
-                <span style="font-size:11px;font-weight:800;color:${sm.label};text-transform:uppercase;letter-spacing:0.08em;">${set}</span>
-            `;
-            band.appendChild(bandHdr);
-
-            // Grid colonne dentro la banda
-            const colGrid = document.createElement("div");
-            colGrid.style.cssText = `
-                display: grid;
-                grid-template-columns: repeat(${columns.length}, minmax(0, 1fr));
-                gap: 8px;
-                align-items: start;
-            `;
-
-            columns.forEach(colName => {
-                const colCell = document.createElement("div");
-                colCell.style.cssText = `
-                    display: flex;
-                    flex-direction: column;
-                    gap: 5px;
-                    min-width: 0;
-                `;
-
-                // Header colonna (solo prima riga)
-                if (set === settings[0]) {
-                    // Non mettiamo header qui — lo aggiungiamo fuori dalla banda
-                }
-
-                // Filtra studi per questa colonna e setting
-                const matches = filtered.filter(study => {
-                    if (study.treatment_setting !== set) return false;
-                    return Array.isArray(study.specific_clinical_areas) && study.specific_clinical_areas.includes(colName);
-                });
-
-                if (matches.length > 0) {
-                    matches.forEach(study => {
-                        const card = document.createElement("div");
-                        const colors = getHarmoniousColor(selectedArea, colName);
-                        const isActivation = String(study.status || "").toLowerCase() === "in_attivazione";
-                        const borderStyle = isActivation ? "dashed" : "solid";
-                        
-                        card.style.cssText = `
-                            padding: 10px 12px;
-                            border-radius: 10px;
-                            border: 2px ${borderStyle} ${colors.border};
-                            background: #ffffff;
-                            color: #1e293b;
-                            cursor: pointer;
-                            box-sizing: border-box;
-                            word-break: break-word;
-                            overflow-wrap: break-word;
-                            box-shadow: 0 1px 4px rgba(0,0,0,0.06);
-                            transition: box-shadow 0.15s;
-                        `;
-
-                        const titleEl = document.createElement("div");
-                        titleEl.className = "map-card-title";
-                        titleEl.style.cssText = `font-size:var(--map-title-size);font-weight:700;line-height:1.3;color:#0f172a;`;
-                        titleEl.textContent = study.title || "";
-
-                        const subtitleEl = document.createElement("div");
-                        subtitleEl.className = "map-card-subtitle";
-                        subtitleEl.style.cssText = `font-size:var(--map-subtitle-size);margin-top:4px;line-height:1.35;color:#475569;opacity:0.9;`;
-                        subtitleEl.textContent = study.subtitle || "";
-
-                        card.appendChild(titleEl);
-                        if (study.subtitle) card.appendChild(subtitleEl);
-
-                        card.addEventListener("mouseenter", () => card.style.boxShadow = "0 4px 12px rgba(0,0,0,0.13)");
-                        card.addEventListener("mouseleave", () => card.style.boxShadow = "0 1px 4px rgba(0,0,0,0.06)");
-                        card.addEventListener("click", () => {
-                            // Nascondi la mappa temporaneamente e torna ad essa alla chiusura
-                            window._openedFromMap = true;
-                            studyMapModal.classList.add("hidden");
-                            showStudyDetails(study, "trial");
-                        });
-
-                        colCell.appendChild(card);
-                    });
-                } else {
-                    const empty = document.createElement("div");
-                    empty.style.cssText = `
-                        border: 1.5px dashed rgba(148,163,184,0.35);
-                        border-radius: 10px;
-                        padding: 10px 6px;
-                        text-align: center;
-                        font-size: 10px;
-                        color: rgba(148,163,184,0.6);
-                        font-style: italic;
-                        flex: 1;
-                    `;
-                    empty.textContent = "—";
-                    colCell.appendChild(empty);
-                }
-
-                colGrid.appendChild(colCell);
-            });
-
-            band.appendChild(colGrid);
-            wrap.appendChild(band);
-        });
-
-        // Riga intestazioni colonne (in cima, fuori dalle bande)
-        const hdrRow = document.createElement("div");
-        hdrRow.style.cssText = `
-            display: grid;
-            grid-template-columns: repeat(${columns.length}, minmax(0, 1fr));
-            gap: 8px;
-            padding: 0 14px;
-            box-sizing: border-box;
-        `;
-        columns.forEach(colName => {
-            const hdr = document.createElement("div");
-            hdr.className = "map-col-header";
-            hdr.style.cssText = `
-                background: rgb(51,65,85);
-                color: #fff;
-                border-radius: 8px;
-                padding: 6px 8px;
-                font-size: 11px;
-                font-weight: 800;
-                text-align: center;
-                text-transform: uppercase;
-                letter-spacing: 0.06em;
-                white-space: normal;
-                word-break: break-word;
-                line-height: 1.3;
-                display: flex;
-                align-items: center;
-                justify-content: center;
-                min-height: 32px;
-                box-sizing: border-box;
-            `;
-            hdr.textContent = colName;
-            hdrRow.appendChild(hdr);
+        // Setting in colonne: la card si estende sui soli setting ammessi per questo sottotipo.
+        const hdrRow=document.createElement("div");
+        hdrRow.style.cssText=`display:grid;grid-template-columns:repeat(${settings.length},minmax(0,1fr));gap:8px;padding:0 11px;box-sizing:border-box;`;
+        settings.forEach(setting=>{const header=document.createElement("div");header.className="map-col-header";header.textContent=setting;header.style.cssText=`padding:8px;border-radius:8px;text-align:center;font-weight:800;font-size:12px;background:${settingMeta[setting].bg};color:${settingMeta[setting].label};`;hdrRow.append(header);});
+        const wrap=document.createElement("div");wrap.style.cssText="display:flex;flex-direction:column;gap:14px;";
+        columns.forEach(specific=>{
+            const band=document.createElement("section");band.dataset.specific=specific;
+            band.style.cssText="padding:10px;border:1px solid #cbd5e1;border-radius:12px;background:#fff;";
+            const label=document.createElement("h3");label.textContent=specific || "Tutti i sottotipi";label.style.cssText="font-size:13px;font-weight:800;margin:0 0 8px;";band.append(label);
+            const grid=document.createElement("div");grid.style.cssText=`display:grid;grid-template-columns:repeat(${settings.length},minmax(0,1fr));gap:8px;align-items:stretch;`;
+            const layout=eligibility.mapSegments(filtered,settings,selectedArea,specific);
+            for(const segment of layout.segments){
+                const {study,start,end,lane}=segment,card=document.createElement("button");card.type="button";
+                const colors=getHarmoniousColor(selectedArea,specific),activation=String(study.status||"").toLowerCase()==="in_attivazione";
+                card.dataset.studyId=study.id;card.dataset.settings=settings.slice(start,end).join("|");
+                card.style.cssText=`grid-column:${start+1} / ${end+1};grid-row:${lane+1};padding:10px 12px;border-radius:10px;border:2px ${activation?'dashed':'solid'} ${colors.border};background:#fff;text-align:left;overflow-wrap:anywhere;box-shadow:0 1px 4px #0001;`;
+                const title=document.createElement("div");title.className="map-card-title";title.textContent=study.title||"";title.style.cssText="font-size:var(--map-title-size);font-weight:800;";card.append(title);
+                const scope=document.createElement("div");scope.textContent=settings.slice(start,end).join(" · ");scope.style.cssText="font-size:10px;font-weight:700;color:#047857;margin-top:3px;";card.append(scope);
+                if(study.subtitle){const subtitle=document.createElement("div");subtitle.className="map-card-subtitle";subtitle.textContent=study.subtitle;subtitle.style.cssText="font-size:var(--map-subtitle-size);line-height:1.35;color:#475569;margin-top:4px;";card.append(subtitle);}
+                card.addEventListener("click",()=>{window._openedFromMap=true;studyMapModal.classList.add("hidden");showStudyDetails(study,"trial");});grid.append(card);
+            }
+            if(!layout.segments.length){const empty=document.createElement("p");empty.textContent="Nessuno studio per questa selezione";empty.style.cssText=`grid-column:1 / -1;color:#64748b;font-size:12px;`;grid.append(empty);}
+            band.append(grid);wrap.append(band);
         });
 
         // Barra superiore con Titolo e Legenda dello Stato

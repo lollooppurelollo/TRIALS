@@ -8,6 +8,7 @@ import path from "path";
 import { fileURLToPath } from "url";
 import { PDFDocument } from "pdf-lib";
 import sharp from "sharp";
+import { normalizeProfiles } from "./lib/study-eligibility.js";
 import { normalizeWeekSettings } from "./lib/study-weeks.js";
 import { createStudyReadHandlers, FILES_META_SQL } from "./lib/study-reads.js";
 
@@ -85,6 +86,7 @@ async function initDbSchema() {
       ALTER TABLE studies 
       ALTER COLUMN status DROP DEFAULT;
     `);
+    await pool.query(`ALTER TABLE studies ADD COLUMN IF NOT EXISTS eligibility_profiles JSONB NULL;`);
     // Indici per velocizzare ricerche e subquery
     await pool.query(`
       CREATE INDEX IF NOT EXISTS idx_study_arms_study_id ON study_arms(study_id);
@@ -101,9 +103,10 @@ async function initDbSchema() {
     console.log("✅ Schema database verificato con successo e indici pronti.");
   } catch (error) {
     console.error("❌ Errore durante la verifica dello schema database:", error);
+    throw error;
   }
 }
-initDbSchema();
+const schemaReady = initDbSchema();
 
 // Heartbeat periodico anti-standby (ogni 4 minuti): mantiene la connessione DB e il processo caldi
 setInterval(async () => {
@@ -279,7 +282,7 @@ app.get("/api/studies", async (_req, res) => {
   try {
     const { rows } = await pool.query(`
       SELECT s.id, s.title, s.subtitle, s.study_code, s.clinical_areas, 
-             s.specific_clinical_areas, s.further_specifics, s.treatment_setting,
+             s.specific_clinical_areas, s.further_specifics, s.treatment_setting, s.eligibility_profiles,
              s.min_treatment_line, s.max_treatment_line, s.internal_notes,
              s.pi_contacts, s.status, s.study_type, s.criteria, s.created_at,
              s.study_schema_mime,
@@ -362,6 +365,8 @@ app.post("/api/studies", editAuthLimiter, requireEditAuth, async (req, res) => {
     ) {
       return res.status(400).json({ error: "treatment_setting non valido." });
     }
+    try { Object.assign(studyData, normalizeProfiles(studyData)); }
+    catch(error) { return res.status(400).json({error:error.message}); }
     const weeks = normalizeWeekSettings(studyData);
     if (weeks.error) return res.status(400).json({ error: weeks.error });
     Object.assign(studyData, weeks.settings);
@@ -407,7 +412,7 @@ app.post("/api/studies", editAuthLimiter, requireEditAuth, async (req, res) => {
     };
     const columns = Object.keys(fullData);
     const values = columns.map((c) =>
-      (c === "criteria" || c === "extra_files" || c === "further_specifics") ? JSON.stringify(fullData[c] ?? (c === "further_specifics" ? {} : [])) : fullData[c],
+      c === "eligibility_profiles" ? (fullData[c] === null ? null : JSON.stringify(fullData[c])) : (c === "criteria" || c === "extra_files" || c === "further_specifics") ? JSON.stringify(fullData[c] ?? (c === "further_specifics" ? {} : [])) : fullData[c],
     );
     const placeholders = columns.map((_, i) => `$${i + 1}`).join(", ");
 
@@ -501,7 +506,8 @@ app.patch("/api/studies/:id", editAuthLimiter, requireEditAuth, async (req, res)
     const bodyHasContacts = Object.prototype.hasOwnProperty.call(req.body, "pi_contacts");
     const bodyHasStatus = Object.prototype.hasOwnProperty.call(req.body, "status");
 
-    if (!bodyHasCycle && !bodyHasTotal && !bodyHasCostCenter && !bodyHasCode && !bodyHasNotes && !bodyHasContacts && !bodyHasStatus) {
+    const bodyHasEligibility = Object.prototype.hasOwnProperty.call(req.body, "eligibility_profiles");
+    if (!bodyHasEligibility && !bodyHasCycle && !bodyHasTotal && !bodyHasCostCenter && !bodyHasCode && !bodyHasNotes && !bodyHasContacts && !bodyHasStatus) {
       return res.status(400).json({ error: "Niente da aggiornare" });
     }
 
@@ -512,7 +518,7 @@ app.patch("/api/studies/:id", editAuthLimiter, requireEditAuth, async (req, res)
     }
 
     // 1) verifica che lo studio esista
-    const existing = await pool.query("SELECT id FROM studies WHERE id = $1", [
+    const existing = await pool.query("SELECT id, clinical_areas, specific_clinical_areas, treatment_setting, min_treatment_line, max_treatment_line, eligibility_profiles FROM studies WHERE id = $1", [
       id,
     ]);
     if (existing.rows.length === 0) {
@@ -532,6 +538,8 @@ app.patch("/api/studies/:id", editAuthLimiter, requireEditAuth, async (req, res)
 
     // 3) update solo dei campi presenti nella richiesta originale
     const patch = {};
+    try { Object.assign(patch, normalizeProfiles(req.body, existing.rows[0])); }
+    catch(error) { return res.status(400).json({error:error.message}); }
     if (bodyHasCycle) patch.cycle_weeks = cycle_weeks;
     if (bodyHasTotal) patch.total_weeks = total_weeks;
     if (bodyHasCostCenter) patch.cost_center = cost_center;
@@ -544,7 +552,7 @@ app.patch("/api/studies/:id", editAuthLimiter, requireEditAuth, async (req, res)
     const setClause = setCols
       .map((col, i) => `${col} = $${i + 1}`)
       .join(", ");
-    const values = setCols.map((col) => patch[col]);
+    const values = setCols.map((col) => col === "eligibility_profiles" ? JSON.stringify(patch[col]) : patch[col]);
 
     const { rows } = await pool.query(
       `UPDATE studies SET ${setClause} WHERE id = $${setCols.length + 1} RETURNING *`,
@@ -569,7 +577,7 @@ app.put("/api/studies/:id", editAuthLimiter, requireEditAuth, async (req, res) =
     const { arms, events, ...rawStudyData } = req.body;
 
     // 1) verifica esistenza
-    const existing = await client.query("SELECT id FROM studies WHERE id = $1", [id]);
+    const existing = await client.query("SELECT id, clinical_areas, specific_clinical_areas, treatment_setting, min_treatment_line, max_treatment_line, eligibility_profiles FROM studies WHERE id = $1", [id]);
     if (existing.rows.length === 0) {
       return res.status(404).json({ error: "Studio non trovato" });
     }
@@ -593,6 +601,8 @@ app.put("/api/studies/:id", editAuthLimiter, requireEditAuth, async (req, res) =
     // Gestione file: aggiorna solo se un nuovo file è stato inviato
     const studyData = { ...rawStudyData };
 
+    try { Object.assign(studyData, normalizeProfiles(studyData, existing.rows[0])); }
+    catch(error) { return res.status(400).json({error:error.message}); }
     const weeks = normalizeWeekSettings(studyData);
     if (weeks.error) return res.status(400).json({ error: weeks.error });
     Object.assign(studyData, weeks.settings);
@@ -636,14 +646,14 @@ app.put("/api/studies/:id", editAuthLimiter, requireEditAuth, async (req, res) =
     await client.query("BEGIN");
 
     // 3) update
-    const jsonCols = ["criteria", "extra_files", "further_specifics"];
+    const jsonCols = ["criteria", "extra_files", "further_specifics", "eligibility_profiles"];
     const columns = Object.keys(studyData);
     if (columns.length > 0) {
       const setClause = columns
         .map((col, i) => `${col} = $${i + 1}`)
         .join(", ");
       const values = columns.map((c) =>
-        jsonCols.includes(c) ? JSON.stringify(studyData[c] ?? []) : studyData[c]
+        c === "eligibility_profiles" && studyData[c] === null ? null : jsonCols.includes(c) ? JSON.stringify(studyData[c] ?? []) : studyData[c]
       );
       await client.query(
         `UPDATE studies SET ${setClause} WHERE id = $${columns.length + 1}`,
@@ -1026,6 +1036,7 @@ app.get("/__routes", (_req, res) => {
 });
 
 /* -------------------- Start -------------------- */
+await schemaReady;
 app.listen(PORT, () => {
   console.log(`✅ Server avviato su http://localhost:${PORT}`);
   console.log(

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import vm from 'node:vm';
 import {createReadCache,createStudyReadHandlers,SEARCH_SQL,DETAILS_SQL,FILES_META_SQL} from '../lib/study-reads.js';
+import '../public/js/study-eligibility.js';
 import '../public/js/study-data.js';
 const {createCatalogClient,matchesPatient}=globalThis.TrialsStudyData;
 const base={clinical_areas:['Polmone'],specific_clinical_areas:['NSCLC'],treatment_setting:'Metastatico',min_treatment_line:1,max_treatment_line:3};

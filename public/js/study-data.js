@@ -24,28 +24,10 @@
   };
  }
  function matchesPatient(study,patientData){
-                const clinicalAreaMatch = (study.clinical_areas || []).includes(
-                    patientData.clinicalAreas,
-                );
-                const specificClinicalAreaMatch =
-                    patientData.specificClinicalAreas === "" ||
-                    !patientData.specificClinicalAreas ||
-                    (study.specific_clinical_areas || []).includes(
-                        patientData.specificClinicalAreas,
-                    );
-                const treatmentSettingMatch =
-                    study.treatment_setting === patientData.treatmentSetting;
-                let treatmentLineMatch = true;
-                if (
-                    patientData.treatmentSetting === "Metastatico" &&
-                    patientData.treatmentLine !== null
-                ) {
-                    const minLine = study.min_treatment_line || 0;
-                    const maxLine = study.max_treatment_line || 999;
-                    treatmentLineMatch =
-                        patientData.treatmentLine >= minLine &&
-                        patientData.treatmentLine <= maxLine;
-                }
+                const scopeMatch = root.TrialsEligibility.matchesScope(study, {
+                    area: patientData.clinicalAreas, specific: patientData.specificClinicalAreas,
+                    setting: patientData.treatmentSetting, line: patientData.treatmentLine
+                });
                 // Specifiche Ulteriori: se lo studio richiede specifiche ulteriori,
                 // vengono verificate solo se il paziente ha inserito/selezionato una specifica nel form di ricerca.
                 // Se il paziente NON specifica un valore (patientVal === undefined), lo studio viene comunque incluso.
@@ -99,10 +81,7 @@
                     });
                 }
                 return (
-                    clinicalAreaMatch &&
-                    specificClinicalAreaMatch &&
-                    treatmentSettingMatch &&
-                    treatmentLineMatch &&
+                    scopeMatch &&
                     furtherSpecificsMatch
                 );
 
