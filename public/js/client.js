@@ -4675,6 +4675,9 @@ document.addEventListener("DOMContentLoaded", () => {
 
     let _mapAllStudies = [];
     let _selectedMapSpecifics = [];
+    let _mapModel = null;
+    const mapShowSubtitles = document.getElementById("mapShowSubtitles");
+    const checkedMapValues = container => [...(container?.querySelectorAll("input[data-map-value]:checked") || [])].map(input => input.value);
 
     // Mappa colori per area clinica (hue fisso per area per dare armonia)
     const areaHues = {
@@ -4806,12 +4809,18 @@ document.addEventListener("DOMContentLoaded", () => {
             renderStudyMap();
         });
     }
-    if (mapSetting) {
-        mapSetting.addEventListener("change", renderStudyMap);
-    }
-    if (mapStudyType) {
-        mapStudyType.addEventListener("change", renderStudyMap);
-    }
+    [mapSetting, mapStudyType].forEach(container => {
+        if (!container) return;
+        const all = container.querySelector("input[data-map-all]");
+        const choices = [...container.querySelectorAll("input[data-map-value]")];
+        container.addEventListener("change", event => {
+            if (event.target === all) choices.forEach(input => input.checked = all.checked);
+            all.checked = choices.every(input => input.checked);
+            all.indeterminate = !all.checked && choices.some(input => input.checked);
+            renderStudyMap();
+        });
+    });
+    mapShowSubtitles?.addEventListener("change", renderStudyMap);
 
     // Font size controls
     if (mapTitleFontSize) {
@@ -4832,132 +4841,61 @@ document.addEventListener("DOMContentLoaded", () => {
     function renderStudyMap() {
         if (!studyMapCanvasOuter) return;
         studyMapCanvasOuter.innerHTML = "";
-
         const selectedArea = mapClinicalArea.value;
-        const selectedSetting = mapSetting.value;
-        const selectedStudyType = mapStudyType ? mapStudyType.value : "";
-        
-        const selectedSpecifics = _selectedMapSpecifics.filter(Boolean);
-
-        // Colori setting — palette separata dalle card
-        const settingMeta = {
-            "Metastatico":         { dot: "rgb(220,38,38)",  bg: "rgb(254,242,242)",  border: "rgb(252,165,165)", label: "rgb(153,27,27)"  },
-            "Localmente Avanzato": { dot: "rgb(217,119,6)",   bg: "rgb(255,251,235)",  border: "rgb(253,230,138)", label: "rgb(146,64,14)"   },
-            "Adiuvante":           { dot: "rgb(37,99,235)",  bg: "rgb(239,246,255)",  border: "rgb(147,197,253)", label: "rgb(29,78,216)"  },
-            "Neo-adiuvante":       { dot: "rgb(147,51,234)", bg: "rgb(250,245,255)",  border: "rgb(233,213,255)", label: "rgb(107,33,168)"  }
-        };
-
-        // 1. Filtra gli studi
-        const filtered = _mapAllStudies.filter(study => {
-            // Esclude gli studi con arruolamento terminato (non hanno arruolamento attivo)
-            if (String(study.status || "").toLowerCase() === "arruolamento_terminato") return false;
-
-            const hasArea = eligibility.scopedProfiles(study, selectedArea).length > 0;
-            if (!hasArea) return false;
-
-            const allSpecifics = specificClinicalAreasMap[selectedArea] || [];
-            const hasRestrictedSpecs = selectedSpecifics.length > 0 && selectedSpecifics.length < allSpecifics.length;
-            if (hasRestrictedSpecs) {
-                const hasSpecific = selectedSpecifics.some(specific=>eligibility.matchesScope(study,{area:selectedArea,specific,setting:selectedSetting}));
-                if (!hasSpecific) return false;
-            }
-
-            if (selectedSetting) {
-                if (!eligibility.matchesScope(study,{area:selectedArea,setting:selectedSetting})) return false;
-            }
-
-            if (selectedStudyType) {
-                if (study.study_type !== selectedStudyType) return false;
-            }
-
-            return true;
-        });
-
-        // 2. Colonne (Esclude Altro/Non specificato)
-        let columns = selectedSpecifics.length > 0
-            ? [...selectedSpecifics]
-            : [...(specificClinicalAreasMap[selectedArea] || [])];
-        columns = columns.filter(c => c && c.toLowerCase() !== "altro" && c.toLowerCase() !== "non specificato");
-
-        // 3. Setting (righe) — dinamici per area clinica (es. Mammella esclude Localmente Avanzato)
-        const settings = selectedSetting ? [selectedSetting] : getSettingsForAreas(selectedArea);
-
-        if (columns.length === 0 && !(specificClinicalAreasMap[selectedArea] || []).length) columns = [""];
-        if (columns.length === 0) {
-            studyMapCanvasOuter.innerHTML = `<div style="display:flex;align-items:center;justify-content:center;height:200px;color:#94a3b8;font-size:14px;">Seleziona almeno un'area specifica</div>`;
+        const settings = getSettingsForAreas(selectedArea).filter(setting => checkedMapValues(mapSetting).includes(setting));
+        const types = checkedMapValues(mapStudyType);
+        const knownSpecifics = specificClinicalAreasMap[selectedArea] || [];
+        const specifics = knownSpecifics.length ? _selectedMapSpecifics.filter(Boolean).filter(s => !["altro", "non specificato"].includes(s.toLowerCase())) : [""];
+        if (!settings.length || !types.length || !specifics.length) {
+            _mapModel = null;
+            studyMapCanvasOuter.textContent = "Seleziona almeno un setting, una tipologia e un’area specifica, se disponibile.";
+            exportMapPdfBtn.disabled = true;
             return;
         }
-
-        // Setting in colonne: la card si estende sui soli setting ammessi per questo sottotipo.
-        const hdrRow=document.createElement("div");
-        hdrRow.style.cssText=`display:grid;grid-template-columns:repeat(${settings.length},minmax(0,1fr));gap:8px;padding:0 11px;box-sizing:border-box;`;
-        settings.forEach(setting=>{const header=document.createElement("div");header.className="map-col-header";header.textContent=setting;header.style.cssText=`padding:8px;border-radius:8px;text-align:center;font-weight:800;font-size:12px;background:${settingMeta[setting].bg};color:${settingMeta[setting].label};`;hdrRow.append(header);});
-        const wrap=document.createElement("div");wrap.style.cssText="display:flex;flex-direction:column;gap:14px;";
-        columns.forEach(specific=>{
-            const band=document.createElement("section");band.dataset.specific=specific;
-            band.style.cssText="padding:10px;border:1px solid #cbd5e1;border-radius:12px;background:#fff;";
-            const label=document.createElement("h3");label.textContent=specific || "Tutti i sottotipi";label.style.cssText="font-size:13px;font-weight:800;margin:0 0 8px;";band.append(label);
-            const grid=document.createElement("div");grid.style.cssText=`display:grid;grid-template-columns:repeat(${settings.length},minmax(0,1fr));gap:8px;align-items:stretch;`;
-            const layout=eligibility.mapSegments(filtered,settings,selectedArea,specific);
-            for(const segment of layout.segments){
-                const {study,start,end,lane}=segment,card=document.createElement("button");card.type="button";
-                const colors=getHarmoniousColor(selectedArea,specific),activation=String(study.status||"").toLowerCase()==="in_attivazione";
-                card.dataset.studyId=study.id;card.dataset.settings=settings.slice(start,end).join("|");
-                card.style.cssText=`grid-column:${start+1} / ${end+1};grid-row:${lane+1};padding:10px 12px;border-radius:10px;border:2px ${activation?'dashed':'solid'} ${colors.border};background:#fff;text-align:left;overflow-wrap:anywhere;box-shadow:0 1px 4px #0001;`;
-                const title=document.createElement("div");title.className="map-card-title";title.textContent=study.title||"";title.style.cssText="font-size:var(--map-title-size);font-weight:800;";card.append(title);
-                const scope=document.createElement("div");scope.textContent=settings.slice(start,end).join(" · ");scope.style.cssText="font-size:10px;font-weight:700;color:#047857;margin-top:3px;";card.append(scope);
-                if(study.subtitle){const subtitle=document.createElement("div");subtitle.className="map-card-subtitle";subtitle.textContent=study.subtitle;subtitle.style.cssText="font-size:var(--map-subtitle-size);line-height:1.35;color:#475569;margin-top:4px;";card.append(subtitle);}
-                card.addEventListener("click",()=>{window._openedFromMap=true;studyMapModal.classList.add("hidden");showStudyDetails(study,"trial");});grid.append(card);
-            }
-            if(!layout.segments.length){const empty=document.createElement("p");empty.textContent="Nessuno studio per questa selezione";empty.style.cssText=`grid-column:1 / -1;color:#64748b;font-size:12px;`;grid.append(empty);}
-            band.append(grid);wrap.append(band);
-        });
-
-        // Barra superiore con Titolo e Legenda dello Stato
-        // Barra titolo + legenda compatta — usa SVG per il tratteggio (html2canvas non renderizza CSS dashed)
+        exportMapPdfBtn.disabled = false;
+        _mapModel = globalThis.TrialsStudyMap.createModel(_mapAllStudies, {area:selectedArea, specifics, settings, types}, eligibility);
+        const columnTemplate = `repeat(${settings.length},minmax(210px,1fr))`;
+        Object.assign(studyMapCanvasOuter.style, {display:"flex",flexDirection:"column",gap:"12px",padding:"12px",background:"#f8fafc",borderRadius:"16px",height:"auto",minWidth:`${settings.length * 218 + 24}px`});
         const topBar = document.createElement("div");
-        topBar.style.cssText = `
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            padding: 5px 12px;
-            box-sizing: border-box;
-            background: #ffffff;
-            border-radius: 10px;
-            margin-bottom: 4px;
-        `;
-
-        const mapTitle = document.createElement("div");
-        mapTitle.style.cssText = "font-size: 14px; font-weight: 800; color: #1e293b; display: flex; align-items: center; gap: 7px;";
-        const typeSuffix = selectedStudyType ? ` · ${escapeHtml(selectedStudyType)}` : "";
-        mapTitle.innerHTML = `<span style="width: 3px; height: 14px; background: #10b981; border-radius: 2px; display: inline-block; flex-shrink:0;"></span> Mappa Studi — ${escapeHtml(selectedArea)}${typeSuffix}`;
-        topBar.appendChild(mapTitle);
-
-        // Legenda con SVG per tratteggio (compatibile con html2canvas)
-        const legendBar = document.createElement("div");
-        legendBar.style.cssText = "display: flex; gap: 12px; align-items: center;";
-        const svgSolid = `<svg width="22" height="12" style="display:inline-block;vertical-align:middle;"><rect x="1" y="1" width="20" height="10" rx="2" fill="#fff" stroke="#64748b" stroke-width="2"/></svg>`;
-        const svgDashed = `<svg width="22" height="12" style="display:inline-block;vertical-align:middle;"><rect x="1" y="1" width="20" height="10" rx="2" fill="#fff" stroke="#94a3b8" stroke-width="2" stroke-dasharray="3,2"/></svg>`;
-        legendBar.innerHTML = `
-            <div style="display:flex;align-items:center;gap:5px;">${svgSolid}<span style="font-size:9px;font-weight:700;color:#475569;text-transform:uppercase;letter-spacing:0.05em;">Attivo</span></div>
-            <div style="display:flex;align-items:center;gap:5px;">${svgDashed}<span style="font-size:9px;font-weight:700;color:#475569;text-transform:uppercase;letter-spacing:0.05em;">In Attivazione</span></div>
-        `;
-        topBar.appendChild(legendBar);
-
-        // Stili outer canvas
-        studyMapCanvasOuter.style.display = "flex";
-        studyMapCanvasOuter.style.flexDirection = "column";
-        studyMapCanvasOuter.style.gap = "8px";
-        studyMapCanvasOuter.style.padding = "12px";
-        studyMapCanvasOuter.style.background = "#f8fafc";
-        studyMapCanvasOuter.style.borderRadius = "16px";
-        studyMapCanvasOuter.style.minHeight = "";
-        studyMapCanvasOuter.style.height = "auto";
-        studyMapCanvasOuter.style.overflow = "visible";
-
-        studyMapCanvasOuter.appendChild(topBar);
-        studyMapCanvasOuter.appendChild(hdrRow);
-        studyMapCanvasOuter.appendChild(wrap);
+        topBar.style.cssText = "display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;padding:8px 0;";
+        const title = document.createElement("h2");
+        title.textContent = `Mappa studi — ${selectedArea} · ${_mapModel.count} studi`;
+        title.style.cssText = "font-size:16px;font-weight:800;color:#134e4a;";
+        const legend = document.createElement("p");
+        legend.textContent = "Bordo continuo: attivo · tratteggiato: in attivazione. Clicca uno studio per i dettagli.";
+        legend.style.cssText = "font-size:11px;color:#475569;";
+        topBar.append(title, legend); studyMapCanvasOuter.append(topBar);
+        if (types.length < globalThis.TrialsStudyMap.TYPES.length) {
+            const typeLabel = document.createElement("p");typeLabel.textContent = types.join(" · ");typeLabel.style.cssText = "font-size:12px;color:#475569;";studyMapCanvasOuter.append(typeLabel);
+        }
+        for (const bandModel of _mapModel.bands) {
+            const {specific} = bandModel;
+            const band = document.createElement("section"); band.dataset.specific = specific;
+            band.style.cssText = "padding:12px;border:1px solid #cbd5e1;border-radius:12px;background:#fff;";
+            const label = document.createElement("h3");label.textContent = specific || "Tutti i sottotipi";label.style.cssText = "font-size:15px;font-weight:800;margin:0 0 10px;";band.append(label);
+            const headers = document.createElement("div");
+            headers.style.cssText = `display:grid;grid-template-columns:${columnTemplate};gap:8px;margin-bottom:8px;position:sticky;top:0;background:#fff;padding:6px 0;z-index:1;`;
+            for (const setting of settings) {
+                const header = document.createElement("div");header.className = "map-col-header";header.textContent = setting;
+                header.style.cssText = "padding:8px;border-radius:7px;background:#f1f5f9;text-align:center;font-size:12px;font-weight:800;color:#334155;";headers.append(header);
+            }
+            band.append(headers);
+            const grid = document.createElement("div");grid.style.cssText = `display:grid;grid-template-columns:${columnTemplate};gap:8px;align-items:stretch;`;
+            for (const segment of bandModel.segments) {
+                const {study,start,end,lane} = segment, card = document.createElement("button");card.type = "button";
+                const color = getHarmoniousColor(selectedArea, specific), activation = String(study.status || "").toLowerCase() === "in_attivazione";
+                card.dataset.studyId = study.id; card.dataset.settings = settings.slice(start,end).join("|");
+                card.title = [study.title, study.subtitle, settings.slice(start,end).join(" · ")].filter(Boolean).join("\n");
+                card.style.cssText = `grid-column:${start+1} / ${end+1};grid-row:${lane+1};padding:10px 12px;border-radius:9px;border:2px ${activation?'dashed':'solid'} ${color.border};background:#fff;text-align:left;overflow-wrap:anywhere;box-shadow:0 1px 3px #0001;`;
+                const cardTitle = document.createElement("div");cardTitle.className = "map-card-title";cardTitle.textContent = study.title || "";cardTitle.style.cssText = "font-size:var(--map-title-size,14px);line-height:1.3;font-weight:800;";card.append(cardTitle);
+                if (mapShowSubtitles?.checked && study.subtitle) {
+                    const subtitle = document.createElement("div");subtitle.className = "map-card-subtitle";subtitle.textContent = study.subtitle;subtitle.style.cssText = "font-size:var(--map-subtitle-size,11px);line-height:1.4;color:#475569;margin-top:5px;";card.append(subtitle);
+                }
+                card.addEventListener("click", () => {window._openedFromMap = true;studyMapModal.classList.add("hidden");showStudyDetails(study,"trial");});grid.append(card);
+            }
+            if (!bandModel.segments.length) {const empty = document.createElement("p");empty.textContent = "Nessuno studio per questa selezione";empty.style.cssText = "grid-column:1 / -1;color:#64748b;font-size:12px;";grid.append(empty);}
+            band.append(grid);studyMapCanvasOuter.append(band);
+        }
     }
 
     // Toggle Sidebar Mappa
@@ -4982,113 +4920,22 @@ document.addEventListener("DOMContentLoaded", () => {
         });
     }
 
-    // PDF Export function
-    if (exportMapPdfBtn) {
-        exportMapPdfBtn.addEventListener("click", async () => {
-            if (!studyMapCanvasOuter) return;
-
-            const area = mapClinicalArea.value;
-            const filename = `mappa_studi_${area.replace(/\s+/g, '_').toLowerCase()}.pdf`;
-
-            const titleSize = studyMapCanvasOuter.style.getPropertyValue("--map-title-size") || "12px";
-            const subtitleSize = studyMapCanvasOuter.style.getPropertyValue("--map-subtitle-size") || "10px";
-
-            // A4 landscape: 297mm × 210mm. A 96dpi = 1122 × 794px (usiamo un po' meno per margini)
-            const W = 1090;
-
-            // Wrapper off-screen VISIBILE
-            const wrapper = document.createElement("div");
-            wrapper.style.cssText = `position:absolute;left:-9999px;top:0;width:${W}px;background:#ffffff;font-family:Inter,Segoe UI,sans-serif;z-index:1;box-sizing:border-box;padding:16px;`;
-
-            // Clona studyMapCanvasOuter copiando il cssText inline esatto
-            const inner = studyMapCanvasOuter.cloneNode(true);
-
-            // Copia esattamente gli stili inline dell'elemento live (display:flex, flex-direction:column…)
-            inner.style.cssText = studyMapCanvasOuter.style.cssText;
-            // Adatta per il PDF
-            inner.style.width = "100%";
-            inner.style.height = "auto";
-            inner.style.minHeight = "";
-            inner.style.overflow = "visible";
-            inner.style.borderRadius = "12px";
-
-            // Risolvi CSS variables e rimuovi scroll in tutti i discendenti
-            const resolveEl = (el) => {
-                if (!el || el.nodeType !== 1) return;
-                // Rimuovi overflow e max-height da tutti gli elementi
-                if (el.style.overflow === "hidden" || el.style.overflow === "auto") el.style.overflow = "visible";
-                if (el.style.overflowY) el.style.overflowY = "visible";
-                if (el.style.maxHeight) el.style.maxHeight = "none";
-                // CSS variables font → valori concreti
-                if (el.classList.contains("map-col-header")) {
-                    el.style.display = "flex";
-                    el.style.alignItems = "center";
-                    el.style.justifyContent = "center";
-                    el.style.textAlign = "center";
-                }
-                if (el.classList.contains("map-card-title")) {
-                    el.style.fontSize = titleSize;
-                    el.style.fontWeight = "700";
-                    el.style.lineHeight = "1.3";
-                    el.style.display = "block";
-                    el.style.webkitLineClamp = "";
-                }
-                if (el.classList.contains("map-card-subtitle")) {
-                    el.style.fontSize = subtitleSize;
-                    el.style.opacity = "0.8";
-                    el.style.lineHeight = "1.35";
-                    el.style.marginTop = "3px";
-                    el.style.display = "block";
-                    el.style.webkitLineClamp = "";
-                }
-                Array.from(el.children).forEach(resolveEl);
-            };
-            resolveEl(inner);
-
-            wrapper.appendChild(inner);
-            document.body.appendChild(wrapper);
-
-            // Aspetta rendering completo
-            await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
-            await new Promise(r => setTimeout(r, 250));
-
-            try {
-                // Cattura a dimensioni naturali del wrapper (altezza auto)
-                const H = wrapper.getBoundingClientRect().height || 794;
-
-                const canvas = await html2canvas(wrapper, {
-                    scale: 2,
-                    useCORS: true,
-                    allowTaint: true,
-                    logging: false,
-                    backgroundColor: "#ffffff",
-                    width: W,
-                    height: Math.ceil(H),
-                    scrollX: 0,
-                    scrollY: 0
-                });
-
-                const imgData = canvas.toDataURL("image/jpeg", 0.95);
-
-                const { jsPDF } = window.jspdf || {};
-                if (jsPDF) {
-                    // Calcola dimensioni in mm mantenendo le proporzioni
-                    const aspectRatio = canvas.height / canvas.width;
-                    const pdfW = 297; // A4 landscape larghezza in mm
-                    const pdfH = Math.min(pdfW * aspectRatio, 210); // max A4 height
-                    const doc = new jsPDF({ orientation: "landscape", unit: "mm", format: "a4" });
-                    doc.addImage(imgData, "JPEG", 0, 0, pdfW, pdfH);
-                    doc.save(filename);
-                } else {
-                    console.error("jsPDF non disponibile");
-                    alert("Libreria jsPDF non caricata. Controlla la connessione.");
-                }
-            } catch (err) {
-                console.error("Errore esportazione PDF:", err);
-                alert("Errore: " + err.message);
-            } finally {
-                wrapper.remove();
-            }
-        });
-    }
+    // A3 singola pagina: stesso modello e stessi setting della mappa a schermo.
+    exportMapPdfBtn?.addEventListener("click", () => {
+        if (!_mapModel) return;
+        try {
+            const jsPDF = window.jspdf?.jsPDF;
+            if (!jsPDF) throw Error("Libreria PDF non caricata. Ricarica la pagina e riprova.");
+            const doc = globalThis.TrialsStudyMap.createPdf(_mapModel, {
+                jsPDF,
+                titleSize:Number(mapTitleFontSize?.value || 14),
+                subtitleSize:Number(mapSubtitleFontSize?.value || 11),
+                showSubtitles:!!mapShowSubtitles?.checked,
+                colors:getHarmoniousColor
+            });
+            const info = doc.mapPrintInfo, status = document.getElementById("mapPrintStatus");
+            if (status) status.textContent = `A3 ${info.orientation === "portrait" ? "verticale" : "orizzontale"}, una pagina. Nomi: ${info.title_pt.toFixed(1)} pt${info.subtitle_pt ? `; descrizioni: ${info.subtitle_pt.toFixed(1)} pt` : ""}.${info.subtitle_pt && info.subtitle_pt < 6 ? " Le descrizioni sono molto piccole: usa la vista compatta o restringi i filtri per aumentarle." : ""}`;
+            doc.save(`mappa_studi_${_mapModel.area.replace(/\s+/g,'_').toLowerCase()}.pdf`);
+        } catch (error) {console.error("Errore esportazione PDF:",error);alert(error.message);}
+    });
 });

@@ -502,7 +502,6 @@
 </div>
 
 <!-- PDF/Canvas libs -->
-<script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"></script>
 
@@ -560,26 +559,25 @@
           </div>
         </div>
 
-        <div>
-          <label for="mapSetting" class="block text-xs font-bold text-slate-400 uppercase tracking-wider">Setting (Opzionale)</label>
-          <select id="mapSetting" class="mt-1.5 p-2.5 w-full border border-slate-200 rounded-xl bg-white text-slate-900 text-sm">
-            <option value="">Tutti i setting</option>
-            <option value="Metastatico">Metastatico</option>
-            <option value="Localmente Avanzato">Localmente Avanzato</option>
-            <option value="Adiuvante">Adiuvante</option>
-            <option value="Neo-adiuvante">Neo-adiuvante</option>
-          </select>
-        </div>
+        <fieldset id="mapSetting" class="border border-slate-200 rounded-xl bg-white p-3">
+          <legend class="px-1 text-xs font-bold text-slate-500 uppercase">Setting · multiselezione</legend>
+          <label class="flex items-center gap-2 text-sm font-bold text-slate-800 pb-2"><input type="checkbox" data-map-all checked class="accent-emerald-600">Tutti i setting</label>
+            <label class="flex items-center gap-2 text-sm text-slate-700 py-1"><input type="checkbox" data-map-value value="Metastatico" checked class="accent-emerald-600">Metastatico</label>
+            <label class="flex items-center gap-2 text-sm text-slate-700 py-1"><input type="checkbox" data-map-value value="Localmente Avanzato" checked class="accent-emerald-600">Localmente Avanzato</label>
+            <label class="flex items-center gap-2 text-sm text-slate-700 py-1"><input type="checkbox" data-map-value value="Adiuvante" checked class="accent-emerald-600">Adiuvante</label>
+            <label class="flex items-center gap-2 text-sm text-slate-700 py-1"><input type="checkbox" data-map-value value="Neo-adiuvante" checked class="accent-emerald-600">Neo-adiuvante</label>
+        </fieldset>
 
-        <div>
-          <label for="mapStudyType" class="block text-xs font-bold text-slate-400 uppercase tracking-wider">Tipologia Studio (Opzionale)</label>
-          <select id="mapStudyType" class="mt-1.5 p-2.5 w-full border border-slate-200 rounded-xl bg-white text-slate-900 text-sm">
-            <option value="">Tutte le tipologie</option>
-            <option value="Osservazionale">Osservazionale</option>
-            <option value="Interventistico senza farmaco">Interventistico senza farmaco</option>
-            <option value="Interventistico con farmaco">Interventistico con farmaco</option>
-          </select>
-        </div>
+        <fieldset id="mapStudyType" class="border border-slate-200 rounded-xl bg-white p-3">
+          <legend class="px-1 text-xs font-bold text-slate-500 uppercase">Tipologia · multiselezione</legend>
+          <label class="flex items-center gap-2 text-sm font-bold text-slate-800 pb-2"><input type="checkbox" data-map-all checked class="accent-emerald-600">Tutte (anche non specificate)</label>
+            <label class="flex items-center gap-2 text-sm text-slate-700 py-1"><input type="checkbox" data-map-value value="Osservazionale" checked class="accent-emerald-600">Osservazionale</label>
+            <label class="flex items-center gap-2 text-sm text-slate-700 py-1"><input type="checkbox" data-map-value value="Interventistico senza farmaco" checked class="accent-emerald-600">Interventistico senza farmaco</label>
+            <label class="flex items-center gap-2 text-sm text-slate-700 py-1"><input type="checkbox" data-map-value value="Interventistico con farmaco" checked class="accent-emerald-600">Interventistico con farmaco</label>
+        </fieldset>
+
+        <label class="flex items-center gap-2 text-sm font-semibold text-slate-700"><input id="mapShowSubtitles" type="checkbox" class="accent-emerald-600">Mostra sottotitoli</label>
+        <p class="text-xs text-slate-500">Le scelte nella stessa categoria si sommano. Il PDF A3 resta su una pagina e segue questi filtri. L’orientamento e il testo si adattano agli studi presenti.</p>
 
         <div class="border-t border-slate-100 pt-4 flex flex-col gap-4">
           <span class="block text-xs font-bold text-slate-400 uppercase tracking-wider">Dimensione Caratteri</span>
@@ -587,30 +585,31 @@
           <div>
             <div class="flex justify-between text-xs text-slate-600 mb-1">
               <span>Titolo Studio</span>
-              <span id="titleSizeVal">12px</span>
+              <span id="titleSizeVal">14px</span>
             </div>
-            <input type="range" id="mapTitleFontSize" min="8" max="24" value="12" class="w-full h-1.5 bg-slate-200 rounded-lg appearance-none cursor-pointer accent-emerald-600">
+            <input type="range" id="mapTitleFontSize" min="12" max="24" value="14" class="w-full h-1.5 bg-slate-200 rounded-lg appearance-none cursor-pointer accent-emerald-600">
           </div>
 
           <div>
             <div class="flex justify-between text-xs text-slate-600 mb-1">
               <span>Sottotitolo</span>
-              <span id="subtitleSizeVal">10px</span>
+              <span id="subtitleSizeVal">11px</span>
             </div>
-            <input type="range" id="mapSubtitleFontSize" min="6" max="20" value="10" class="w-full h-1.5 bg-slate-200 rounded-lg appearance-none cursor-pointer accent-emerald-600">
+            <input type="range" id="mapSubtitleFontSize" min="10" max="20" value="11" class="w-full h-1.5 bg-slate-200 rounded-lg appearance-none cursor-pointer accent-emerald-600">
           </div>
         </div>
 
         <div class="mt-auto border-t border-slate-100 pt-5 flex flex-col gap-3">
           <button id="exportMapPdfBtn" class="w-full py-3 px-4 bg-emerald-600 text-white font-bold rounded-xl hover:bg-emerald-700 transition-colors shadow-md flex items-center justify-center gap-2 text-sm">
-            <i class="fas fa-file-pdf"></i> Esporta PDF (Singola Pagina)
+            <i class="fas fa-file-pdf"></i> Esporta PDF A3 (singola pagina)
           </button>
+          <p id="mapPrintStatus" role="status" class="text-xs text-slate-500">Per una stampa più leggibile con molti studi, usa la vista compatta senza sottotitoli.</p>
         </div>
       </div>
 
       <!-- Map Graphic Canvas (Right) -->
       <div class="flex-grow p-4 overflow-auto" style="background:#f8fafc;">
-        <div id="studyMapCanvasOuter" class="w-full h-full" style="--map-title-size: 12px; --map-subtitle-size: 10px;">
+        <div id="studyMapCanvasOuter" class="w-full h-full" style="--map-title-size: 14px; --map-subtitle-size: 11px;">
           <!-- Content populated via JavaScript -->
         </div>
       </div>

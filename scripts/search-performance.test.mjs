@@ -99,6 +99,16 @@ test('scaricare un extra seleziona soltanto il file richiesto e conserva nome e 
  const bytes=Buffer.from('binary\u0000data'),h=harness([{extra_file:{data:bytes.toString('base64'),mime:'application/octet-stream',name:'allegato.pdf'}}]),res=h.response();
  await h.handlers.file({params:{id:'7',field:'extra_2'}},res);assert.deepEqual(h.queries[0].values,['7',2]);assert.equal(res.name,'allegato.pdf');assert.deepEqual(res.body,bytes);
 });
+
+test('gli extra usano un indice JSONB intero: il parametro non diventa una chiave testuale',async()=>{
+ const bytes=Buffer.from('%PDF-1.7\n'),h=harness(q=>{
+  assert.match(q.text,/extra_files->\(\$2::int\)/);
+  return [{extra_file:q.values[1]===0?{name:'Sinossi.pdf',mime:'application/pdf',data:bytes.toString('base64')}:null}];
+ }),res=h.response();
+ await h.handlers.file({params:{id:'33',field:'extra_0'}},res);
+ assert.equal(res.statusCode,200);assert.deepEqual(res.body,bytes);
+ const absent=h.response();await h.handlers.file({params:{id:'33',field:'extra_5'}},absent);assert.equal(absent.statusCode,404);
+});
 test('file assenti, campi non validi e query fallite producono risposte gestibili',async()=>{
  const absent=harness([]),missing=absent.response();await absent.handlers.details({params:{id:'9'}},missing);assert.equal(missing.statusCode,404);
  const invalid=absent.response();await absent.handlers.file({params:{id:'9',field:'extra_2;DROP'}},invalid);assert.equal(invalid.statusCode,400);assert.equal(absent.queries.length,1);
