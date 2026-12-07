@@ -21,6 +21,13 @@
                   class="mt-1 p-2 w-full border border-slate-200 rounded-lg bg-white text-slate-900 focus:outline-none"></textarea>
       </div>
 
+      <div class="md:col-span-2">
+        <label for="studyMapSummary" class="block text-sm font-medium text-slate-700">Sintesi per la mappa</label>
+        <textarea id="studyMapSummary" rows="2" placeholder="Popolazione, trattamento o attività e obiettivo dello studio"
+                  class="mt-1 p-2 w-full border border-slate-200 rounded-lg bg-white text-slate-900 focus:outline-none"></textarea>
+        <p class="text-xs text-slate-500 mt-1">Una o due frasi brevi per orientare il clinico. Se vuota, la mappa usa il sottotitolo.</p>
+      </div>
+
       <!-- CODICE STUDIO (auto-generato, modificabile) -->
       <div class="md:col-span-2">
         <label for="studyCode" class="block text-sm font-medium text-slate-700">
@@ -576,8 +583,8 @@
             <label class="flex items-center gap-2 text-sm text-slate-700 py-1"><input type="checkbox" data-map-value value="Interventistico con farmaco" checked class="accent-emerald-600">Interventistico con farmaco</label>
         </fieldset>
 
-        <label class="flex items-center gap-2 text-sm font-semibold text-slate-700"><input id="mapShowSubtitles" type="checkbox" class="accent-emerald-600">Mostra sottotitoli</label>
-        <p class="text-xs text-slate-500">Le scelte nella stessa categoria si sommano. Il PDF A3 resta su una pagina e segue questi filtri. L’orientamento e il testo si adattano agli studi presenti.</p>
+        <label class="flex items-center gap-2 text-sm font-semibold text-slate-700"><input id="mapShowSubtitles" type="checkbox" checked class="accent-emerald-600">Mostra descrizioni cliniche</label>
+        <p class="text-xs text-slate-500">Le scelte nella stessa categoria si sommano. Il PDF A3 resta su una pagina e segue questi filtri. Il foglio è orizzontale; i pannelli e il testo si adattano agli studi presenti.</p>
 
         <div class="border-t border-slate-100 pt-4 flex flex-col gap-4">
           <span class="block text-xs font-bold text-slate-400 uppercase tracking-wider">Dimensione Caratteri</span>
@@ -603,7 +610,7 @@
           <button id="exportMapPdfBtn" class="w-full py-3 px-4 bg-emerald-600 text-white font-bold rounded-xl hover:bg-emerald-700 transition-colors shadow-md flex items-center justify-center gap-2 text-sm">
             <i class="fas fa-file-pdf"></i> Esporta PDF A3 (singola pagina)
           </button>
-          <p id="mapPrintStatus" role="status" class="text-xs text-slate-500">Per una stampa più leggibile con molti studi, usa la vista compatta senza sottotitoli.</p>
+          <p id="mapPrintStatus" role="status" class="text-xs text-slate-500">Stampa A3 orizzontale su una pagina, con sintesi cliniche e riquadri estesi sui setting ammessi.</p>
         </div>
       </div>
 

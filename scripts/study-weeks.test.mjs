@@ -1,3 +1,4 @@
+import {normalizeMapSummary} from '../lib/study-summary.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {normalizeWeekSettings} from '../lib/study-weeks.js';

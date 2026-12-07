@@ -11,7 +11,7 @@ function setup(){
  const calls={criteria:[],areas:[],generated:[],armsCounts:[],further:[]},area=field(),specific=field();
  area.options=['Mammella','Polmone'].map(value=>({value,selected:false}));specific.options=['Luminali','TNBC'].map(value=>({value,selected:false}));
  for(const select of [area,specific])Object.defineProperty(select,'selectedOptions',{get:()=>select.options.filter(o=>o.selected)});
- const settingGrid={},input=Object.fromEntries(['studyTitleInput','studySubtitleInput','studyCodeInput','studyTreatmentSettingSelect','minTreatmentLineInput','maxTreatmentLineInput','studyInternalNotesInput','studyPiContactsInput','studyStatusSelect','studyTypeSelect','studyArmsCount'].map(k=>[k,field()]));
+ const settingGrid={},input=Object.fromEntries(['studyTitleInput','studyMapSummaryInput','studySubtitleInput','studyCodeInput','studyTreatmentSettingSelect','minTreatmentLineInput','maxTreatmentLineInput','studyInternalNotesInput','studyPiContactsInput','studyStatusSelect','studyTypeSelect','studyArmsCount'].map(k=>[k,field()]));
  input.studyTreatmentSettingSelect.options=globalThis.TrialsEligibility.SETTINGS.map(value=>({value,selected:false}));
  Object.defineProperty(input.studyTreatmentSettingSelect,'value',{get(){return this.options.find(o=>o.selected)?.value||'';},set(v){this.options.forEach(o=>o.selected=o.value===v);}});
  const context=vm.createContext({...input,eligibility:globalThis.TrialsEligibility,window:{},document:{getElementById:id=>id==='studyTreatmentSettingCardGrid'?settingGrid:null,createElement:()=>({innerHTML:''})},
@@ -23,11 +23,11 @@ function setup(){
   updateStudyFurtherSpecifics:(areas,values)=>calls.further.push({areas,values}),escapeHtml:value=>String(value??'')});
  vm.runInContext(applyCode,context);return {context,calls};
 }
-const study={title:'Studio di prova',subtitle:'Sottotitolo',study_code:'TEST',clinical_areas:['Mammella'],specific_clinical_areas:['Luminali'],treatment_setting:'Metastatico',min_treatment_line:1,max_treatment_line:3,internal_notes:'Nota clinica',pi_contacts:'PI',status:'attivo',study_type:'Interventistico con farmaco',criteria:[{type:'inclusion',text:'Criterio conservato'}],arms:[{arm_code:'RIBO',arm_label:'Coorte originale'}],further_specifics:{ESR1mut:true},total_weeks:262,cycle_weeks:4};
+const study={title:'Studio di prova',subtitle:'Sottotitolo',map_summary:'Popolazione e trattamento',study_code:'TEST',clinical_areas:['Mammella'],specific_clinical_areas:['Luminali'],treatment_setting:'Metastatico',min_treatment_line:1,max_treatment_line:3,internal_notes:'Nota clinica',pi_contacts:'PI',status:'attivo',study_type:'Interventistico con farmaco',criteria:[{type:'inclusion',text:'Criterio conservato'}],arms:[{arm_code:'RIBO',arm_label:'Coorte originale'}],further_specifics:{ESR1mut:true},total_weeks:262,cycle_weeks:4};
 test('precompila la modifica usando le aree selezionate senza errori di ambito',()=>{
  const {context,calls}=setup();context.applyStudyImportToForm(study);
  assert.deepEqual(calls.renderAreas,['Mammella']);assert.equal(context.studyTitleInput.value,study.title);assert.equal(context.studyTreatmentSettingSelect.value,'Metastatico');
- assert.equal(context.studyInternalNotesInput.value,study.internal_notes);assert.deepEqual(calls.criteria,study.criteria);
+ assert.equal(context.studyMapSummaryInput.value,study.map_summary);assert.equal(context.studyInternalNotesInput.value,study.internal_notes);assert.deepEqual(calls.criteria,study.criteria);
  assert.equal(context.window._importedTotalWeeks,262);assert.equal(context.window._importedCycleWeeks,4);
  assert.equal(calls.further[0].values.ESR1mut,true);
 });

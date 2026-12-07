@@ -1,3 +1,4 @@
+import {normalizeMapSummary} from './lib/study-summary.js';
 // index.js
 import express from "express";
 import dotenv from "dotenv";
@@ -42,6 +43,7 @@ pool.on("error", (err) => {
 
 async function initDbSchema() {
   try {
+    await pool.query(`ALTER TABLE studies ADD COLUMN IF NOT EXISTS map_summary TEXT;`);
     await pool.query(`
       ALTER TABLE studies 
       ADD COLUMN IF NOT EXISTS study_code VARCHAR(255) UNIQUE;
@@ -281,7 +283,7 @@ app.post("/api/verify-password", editAuthLimiter, requireEditAuth, (_req, res) =
 app.get("/api/studies", async (_req, res) => {
   try {
     const { rows } = await pool.query(`
-      SELECT s.id, s.title, s.subtitle, s.study_code, s.clinical_areas, 
+      SELECT s.id, s.title, s.subtitle, s.map_summary, s.study_code, s.clinical_areas,
              s.specific_clinical_areas, s.further_specifics, s.treatment_setting, s.eligibility_profiles,
              s.min_treatment_line, s.max_treatment_line, s.internal_notes,
              s.pi_contacts, s.status, s.study_type, s.criteria, s.created_at,
@@ -365,7 +367,7 @@ app.post("/api/studies", editAuthLimiter, requireEditAuth, async (req, res) => {
     ) {
       return res.status(400).json({ error: "treatment_setting non valido." });
     }
-    try { Object.assign(studyData, normalizeProfiles(studyData)); }
+    try { Object.assign(studyData, normalizeProfiles(studyData), normalizeMapSummary(studyData)); }
     catch(error) { return res.status(400).json({error:error.message}); }
     const weeks = normalizeWeekSettings(studyData);
     if (weeks.error) return res.status(400).json({ error: weeks.error });
@@ -506,8 +508,9 @@ app.patch("/api/studies/:id", editAuthLimiter, requireEditAuth, async (req, res)
     const bodyHasContacts = Object.prototype.hasOwnProperty.call(req.body, "pi_contacts");
     const bodyHasStatus = Object.prototype.hasOwnProperty.call(req.body, "status");
 
+    const bodyHasSummary = Object.prototype.hasOwnProperty.call(req.body, "map_summary");
     const bodyHasEligibility = Object.prototype.hasOwnProperty.call(req.body, "eligibility_profiles");
-    if (!bodyHasEligibility && !bodyHasCycle && !bodyHasTotal && !bodyHasCostCenter && !bodyHasCode && !bodyHasNotes && !bodyHasContacts && !bodyHasStatus) {
+    if (!bodyHasSummary && !bodyHasEligibility && !bodyHasCycle && !bodyHasTotal && !bodyHasCostCenter && !bodyHasCode && !bodyHasNotes && !bodyHasContacts && !bodyHasStatus) {
       return res.status(400).json({ error: "Niente da aggiornare" });
     }
 
@@ -538,7 +541,7 @@ app.patch("/api/studies/:id", editAuthLimiter, requireEditAuth, async (req, res)
 
     // 3) update solo dei campi presenti nella richiesta originale
     const patch = {};
-    try { Object.assign(patch, normalizeProfiles(req.body, existing.rows[0])); }
+    try { Object.assign(patch, normalizeProfiles(req.body, existing.rows[0]), normalizeMapSummary(req.body)); }
     catch(error) { return res.status(400).json({error:error.message}); }
     if (bodyHasCycle) patch.cycle_weeks = cycle_weeks;
     if (bodyHasTotal) patch.total_weeks = total_weeks;
@@ -554,8 +557,9 @@ app.patch("/api/studies/:id", editAuthLimiter, requireEditAuth, async (req, res)
       .join(", ");
     const values = setCols.map((col) => col === "eligibility_profiles" ? JSON.stringify(patch[col]) : patch[col]);
 
+    const returning = setCols.length === 1 && setCols[0] === "map_summary" ? "id, map_summary" : "*";
     const { rows } = await pool.query(
-      `UPDATE studies SET ${setClause} WHERE id = $${setCols.length + 1} RETURNING *`,
+      `UPDATE studies SET ${setClause} WHERE id = $${setCols.length + 1} RETURNING ${returning}`,
       [...values, id],
     );
 
@@ -601,7 +605,7 @@ app.put("/api/studies/:id", editAuthLimiter, requireEditAuth, async (req, res) =
     // Gestione file: aggiorna solo se un nuovo file è stato inviato
     const studyData = { ...rawStudyData };
 
-    try { Object.assign(studyData, normalizeProfiles(studyData, existing.rows[0])); }
+    try { Object.assign(studyData, normalizeProfiles(studyData, existing.rows[0]), normalizeMapSummary(studyData)); }
     catch(error) { return res.status(400).json({error:error.message}); }
     const weeks = normalizeWeekSettings(studyData);
     if (weeks.error) return res.status(400).json({ error: weeks.error });

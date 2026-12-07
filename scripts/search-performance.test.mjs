@@ -1,3 +1,4 @@
+import {normalizeMapSummary} from '../lib/study-summary.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
@@ -120,7 +121,7 @@ test('aggiornare il protocollo conserva gli altri allegati e restituisce soltant
  const route=source.slice(start,end);let handler;const queries=[];
  const record={id:1,protocol_pdf:'old',study_schema:'schema',extra_files:[{name:'originale.pdf',mime:'application/pdf',data:'original-bytes'}]};
  const metadata=()=>({id:1,has_protocol_pdf:!!record.protocol_pdf,has_study_schema:!!record.study_schema,extra_files_meta:record.extra_files.map(({name,mime},index)=>({index,name,mime}))});
- const context=vm.createContext({console,FILES_META_SQL,editAuthLimiter:()=>{},requireEditAuth:()=>{},compressPdf:async data=>data,
+ const context=vm.createContext({normalizeMapSummary,console,FILES_META_SQL,editAuthLimiter:()=>{},requireEditAuth:()=>{},compressPdf:async data=>data,
   app:{patch:(_route,...args)=>{handler=args.at(-1);}},
   pool:{query:async(sql,values)=>{queries.push(sql);
    if(sql===FILES_META_SQL)return {rows:[metadata()]};

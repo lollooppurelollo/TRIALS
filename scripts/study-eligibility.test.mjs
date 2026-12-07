@@ -1,3 +1,4 @@
+import {normalizeMapSummary} from '../lib/study-summary.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
@@ -62,7 +63,7 @@ test('validazione dei gruppi rifiuta input non strutturati, setting ignoti e lin
 });
 test('PATCH salva i gruppi in JSON e non include file, criteri o bracci nella modifica',async()=>{
  const source=await fs.readFile(new URL('../index.js',import.meta.url),'utf8');const start=source.indexOf('app.patch("/api/studies/:id",'),end=source.indexOf('// PUT:',start);
- let handler;const queries=[];const context=vm.createContext({console,normalizeProfiles:E.normalizeProfiles,normalizeWeekSettings:()=>({settings:{}}),toStrOrNull:v=>v??null,ALLOWED_STUDY_STATUSES:[],editAuthLimiter(){},requireEditAuth(){},app:{patch:(_route,...args)=>handler=args.at(-1)},pool:{query:async(sql,values)=>{queries.push({sql,values});return {rows:[study]};}}});
+ let handler;const queries=[];const context=vm.createContext({normalizeMapSummary,console,normalizeProfiles:E.normalizeProfiles,normalizeWeekSettings:()=>({settings:{}}),toStrOrNull:v=>v??null,ALLOWED_STUDY_STATUSES:[],editAuthLimiter(){},requireEditAuth(){},app:{patch:(_route,...args)=>handler=args.at(-1)},pool:{query:async(sql,values)=>{queries.push({sql,values});return {rows:[study]};}}});
  vm.runInContext(source.slice(start,end),context);
  const res={status(code){this.code=code;return this;},json(body){this.body=body;return this;}};
  await handler({params:{id:'8'},body:{eligibility_profiles:study.eligibility_profiles}},res);assert.equal(res.code,200);
@@ -72,7 +73,7 @@ for(const method of ['post','put'])test(method.toUpperCase()+' conserva i gruppi
  const source=await fs.readFile(new URL('../index.js',import.meta.url),'utf8');const route=method==='post'?'app.post("/api/studies",':'app.put("/api/studies/:id",';
  const start=source.indexOf(route),end=source.indexOf(method==='post'?'app.delete("/api/studies/:id",':'/* -------------------- API TIMELINE',start);
  const queries=[];let handler;const client={release(){},query:async(sql,values)=>{queries.push({sql,values});return {rows:sql.startsWith('SELECT id FROM studies WHERE LOWER')?[]:[study]};}};
- const context=vm.createContext({console,normalizeProfiles:E.normalizeProfiles,normalizeWeekSettings:()=>({settings:{}}),toStrOrNull:v=>String(v??'').trim()||null,ALLOWED_CLINICAL_AREAS:E.AREAS,ALLOWED_TREATMENT_SETTINGS:E.SETTINGS,ALLOWED_STUDY_TYPES:[],editAuthLimiter(){},requireEditAuth(){},app:{[method]:(_route,...args)=>handler=args.at(-1)},pool:{connect:async()=>client}});
+ const context=vm.createContext({normalizeMapSummary,console,normalizeProfiles:E.normalizeProfiles,normalizeWeekSettings:()=>({settings:{}}),toStrOrNull:v=>String(v??'').trim()||null,ALLOWED_CLINICAL_AREAS:E.AREAS,ALLOWED_TREATMENT_SETTINGS:E.SETTINGS,ALLOWED_STUDY_TYPES:[],editAuthLimiter(){},requireEditAuth(){},app:{[method]:(_route,...args)=>handler=args.at(-1)},pool:{connect:async()=>client}});
  vm.runInContext(source.slice(start,end),context);
  const res={code:200,status(code){this.code=code;return this;},json(body){this.body=body;return this;},send(body){this.body=body;return this;}};
  await handler({params:{id:'8'},body:{title:study.title,eligibility_profiles:study.eligibility_profiles}},res);assert.equal(res.code,200,JSON.stringify(res.body));

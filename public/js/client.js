@@ -593,6 +593,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const studyCodeInput = document.getElementById("studyCode");
     const codeErrorMsg = document.getElementById("codeError");
     const studySubtitleInput = document.getElementById("studySubtitle");
+    const studyMapSummaryInput = document.getElementById("studyMapSummary");
     const studyTreatmentSettingSelect = document.getElementById(
         "studyTreatmentSetting",
     );
@@ -1042,6 +1043,7 @@ document.addEventListener("DOMContentLoaded", () => {
         // Titolo & sottotitolo
         if (studyTitleInput) studyTitleInput.value = study.title || "";
         if (studySubtitleInput) studySubtitleInput.value = study.subtitle || "";
+        if (studyMapSummaryInput) studyMapSummaryInput.value = study.map_summary || "";
 
         // Aree cliniche (multi): prima le setto, poi aggiorno il dropdown specifiche
         setMultiSelectValues(studyClinicalAreasSelect, study.clinical_areas || []);
@@ -2281,6 +2283,7 @@ document.addEventListener("DOMContentLoaded", () => {
                   study_code: codeValue,
                   title: studyTitleInput.value,
                   subtitle: studySubtitleInput.value,
+                  map_summary: studyMapSummaryInput?.value.trim() || null,
                   clinical_areas: selectedClinicalAreas,
                   specific_clinical_areas: selectedSpecificClinicalAreas,
                   further_specifics: collectFurtherSpecifics(document.getElementById("studyFurtherSpecificsList")),
@@ -4894,11 +4897,11 @@ document.addEventListener("DOMContentLoaded", () => {
                 const {study,start,end,lane} = segment, card = document.createElement("button");card.type = "button";
                 const color = getHarmoniousColor(selectedArea, specific), activation = String(study.status || "").toLowerCase() === "in_attivazione";
                 card.dataset.studyId = study.id; card.dataset.settings = settings.slice(start,end).join("|");
-                card.title = [study.title, study.subtitle, settings.slice(start,end).join(" · ")].filter(Boolean).join("\n");
+                card.title = [study.title, globalThis.TrialsStudyMap.descriptionFor(study), study.subtitle, settings.slice(start,end).join(" · ")].filter(Boolean).join("\n");
                 card.style.cssText = `grid-column:${start+1} / ${end+1};grid-row:${lane+1};padding:10px 12px;border-radius:9px;border:2px ${activation?'dashed':'solid'} ${color.border};background:#fff;text-align:left;overflow-wrap:anywhere;box-shadow:0 1px 3px #0001;`;
                 const cardTitle = document.createElement("div");cardTitle.className = "map-card-title";cardTitle.textContent = study.title || "";cardTitle.style.cssText = "font-size:var(--map-title-size,14px);line-height:1.3;font-weight:800;";card.append(cardTitle);
-                if (mapShowSubtitles?.checked && study.subtitle) {
-                    const subtitle = document.createElement("div");subtitle.className = "map-card-subtitle";subtitle.textContent = study.subtitle;subtitle.style.cssText = "font-size:var(--map-subtitle-size,11px);line-height:1.4;color:#475569;margin-top:5px;";card.append(subtitle);
+                if (mapShowSubtitles?.checked && globalThis.TrialsStudyMap.descriptionFor(study)) {
+                    const subtitle = document.createElement("div");subtitle.className = "map-card-subtitle";subtitle.textContent = globalThis.TrialsStudyMap.descriptionFor(study);subtitle.style.cssText = "font-size:var(--map-subtitle-size,11px);line-height:1.4;color:#475569;margin-top:5px;";card.append(subtitle);
                 }
                 card.addEventListener("click", () => {window._openedFromMap = true;studyMapModal.classList.add("hidden");showStudyDetails(study,"trial");});grid.append(card);
             }
@@ -4943,7 +4946,7 @@ document.addEventListener("DOMContentLoaded", () => {
                 colors:getHarmoniousColor
             });
             const info = doc.mapPrintInfo, status = document.getElementById("mapPrintStatus");
-            if (status) status.textContent = `A3 ${info.orientation === "portrait" ? "verticale" : "orizzontale"}, una pagina. Nomi: ${info.title_pt.toFixed(1)} pt${info.subtitle_pt ? `; descrizioni: ${info.subtitle_pt.toFixed(1)} pt` : ""}.${info.subtitle_pt && info.subtitle_pt < 6 ? " Le descrizioni sono molto piccole: usa la vista compatta o restringi i filtri per aumentarle." : ""}`;
+            if (status) status.textContent = `A3 ${info.orientation === "portrait" ? "verticale" : "orizzontale"}, una pagina. Nomi: ${info.title_pt.toFixed(1)} pt${info.subtitle_pt ? `; descrizioni: ${info.subtitle_pt.toFixed(1)} pt` : ""}.${info.subtitle_pt && info.subtitle_pt < 6 ? " Le descrizioni sono molto piccole: restringi i filtri per aumentarle." : ""}`;
             doc.save(`mappa_studi_${_mapModel.area.replace(/\s+/g,'_').toLowerCase()}.pdf`);
         } catch (error) {console.error("Errore esportazione PDF:",error);alert(error.message);}
     });

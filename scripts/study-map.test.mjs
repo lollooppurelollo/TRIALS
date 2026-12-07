@@ -52,3 +52,11 @@ test('molti studi e testi lunghi riducono il carattere senza sovrapporre né ome
  for(let i=0;i<boxes.length;i++)for(let j=i+1;j<boxes.length;j++){const a=boxes[i],b=boxes[j];assert.ok(a.x+a.w<=b.x||b.x+b.w<=a.x||a.y+a.h<=b.y||b.y+b.h<=a.y);}
  for(const study of many)assert.ok(doc.texts.join(' ').includes(study.title));
 });
+
+
+test('la stampa clinica è orizzontale, affianca i sottotipi e include le sintesi per intero',()=>{
+ const study={id:70,title:'Studio esempio',map_summary:'Popolazione e trattamento clinico',subtitle:'Sottotitolo completo conservato',study_type:M.TYPES[0],eligibility_profiles:[{clinical_area:'Mammella',specific_clinical_areas:[],treatment_settings:['Metastatico','Adiuvante','Neo-adiuvante']}]};
+ const model=M.createModel([study],{...options,specifics:['HER2 positive','Luminali','TNBC'],settings:['Metastatico','Adiuvante','Neo-adiuvante']},E),doc=M.createPdf(model,{jsPDF:Pdf});
+ assert.ok(doc.width>doc.height);assert.equal(doc.mapPrintInfo.panel_columns,3);assert.equal(doc.mapPrintInfo.pages,1);
+ assert.equal(doc.texts.filter(t=>t===study.map_summary).length,3);assert.equal(doc.texts.includes(study.subtitle),false);
+});
