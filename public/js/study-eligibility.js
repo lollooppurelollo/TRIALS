@@ -4,6 +4,10 @@
  const AREAS=Object.freeze(['Mammella','Polmone','Gastro-Intestinale','Ginecologico','Prostata e Vie Urinarie','Melanoma e Cute','Testa-Collo','Fase 1','Altro']);
  const unique=values=>[...new Set(values)];
  const has=(o,k)=>Object.prototype.hasOwnProperty.call(o,k);
+ function settingsForAreas(areaOrAreas) {
+  const areas=(Array.isArray(areaOrAreas)?areaOrAreas:[areaOrAreas]).filter(Boolean);
+  return SETTINGS.filter(setting=>setting!=='Localmente Avanzato'||!areas.length||areas.some(area=>area!=='Mammella'));
+ }
  function profiles(study) {
   if(Array.isArray(study.eligibility_profiles))return study.eligibility_profiles;
   return (study.clinical_areas||[]).map(clinical_area=>({clinical_area,specific_clinical_areas:study.specific_clinical_areas||[],treatment_settings:study.treatment_setting?[study.treatment_setting]:[]}));
@@ -13,11 +17,11 @@
   return profiles(study).filter(p=>(!area||p.clinical_area===area)&&(!specific||!p.specific_clinical_areas?.length||p.specific_clinical_areas.includes(specific)));
  }
  function settings(study,area='',specific='') {
-  const values=scopedProfiles(study,area,specific).flatMap(p=>p.treatment_settings||[]);
+  const values=scopedProfiles(study,area,specific).flatMap(p=>(p.treatment_settings||[]).filter(s=>settingsForAreas(p.clinical_area).includes(s)));
   return SETTINGS.filter(s=>values.includes(s));
  }
  function matchesScope(study,{area='',specific='',setting='',line=null}={}) {
-  return scopedProfiles(study,area,specific).some(p=>(!setting||(p.treatment_settings||[]).includes(setting))&&
+  return scopedProfiles(study,area,specific).some(p=>(!setting||settingsForAreas(p.clinical_area).includes(setting)&&(p.treatment_settings||[]).includes(setting))&&
    (setting!=='Metastatico'||line==null||(line>=(has(p,'min_treatment_line')?(p.min_treatment_line??0):(study.min_treatment_line??0))&&line<=(has(p,'max_treatment_line')?(p.max_treatment_line??Infinity):(study.max_treatment_line??Infinity)))));
  }
  function normalizeProfiles(input,existing={}) {
@@ -35,7 +39,7 @@
    if(!p||typeof p!=='object'||!AREAS.includes(p.clinical_area))throw Error('Area clinica del gruppo non valida.');
    if(!Array.isArray(p.specific_clinical_areas)||p.specific_clinical_areas.some(s=>typeof s!=='string'||!s.trim()))throw Error('Sottotipi del gruppo non validi.');
    if(!Array.isArray(p.treatment_settings)||p.treatment_settings.some(s=>!SETTINGS.includes(s)))throw Error('Setting del gruppo non validi.');
-   const result={clinical_area:p.clinical_area,specific_clinical_areas:unique(p.specific_clinical_areas.map(s=>s.trim())),treatment_settings:SETTINGS.filter(s=>p.treatment_settings.includes(s))};
+   const result={clinical_area:p.clinical_area,specific_clinical_areas:unique(p.specific_clinical_areas.map(s=>s.trim())),treatment_settings:settingsForAreas(p.clinical_area).filter(s=>p.treatment_settings.includes(s))};
    if(p.label)result.label=String(p.label).trim();
    for(const key of ['min_treatment_line','max_treatment_line'])if(has(p,key)){
     if(p[key]!==null&&(!Number.isInteger(p[key])||p[key]<0))throw Error('Linea di trattamento del gruppo non valida.');
@@ -66,5 +70,5 @@
   }
   return {segments,lanes:Math.max(1,lanes.length)};
  }
- root.TrialsEligibility=Object.freeze({SETTINGS,AREAS,profiles,settings,scopedProfiles,matchesScope,normalizeProfiles,mapSegments});
+ root.TrialsEligibility=Object.freeze({SETTINGS,AREAS,settingsForAreas,profiles,settings,scopedProfiles,matchesScope,normalizeProfiles,mapSegments});
 })(globalThis);

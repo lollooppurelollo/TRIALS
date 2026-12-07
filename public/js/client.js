@@ -1388,7 +1388,7 @@ document.addEventListener("DOMContentLoaded", () => {
         });
     }
 
-    function getSettingsForAreas() { return [...eligibility.SETTINGS]; }
+    function getSettingsForAreas(areaOrAreas) { return eligibility.settingsForAreas(areaOrAreas); }
 
     /** Inizializza i selettori visivi a schede per Setting del Trattamento in base all'area clinica */
     function renderVisualSettingSelector(selectEl, gridContainerEl, areaOrAreas = null) {
@@ -1409,6 +1409,7 @@ document.addEventListener("DOMContentLoaded", () => {
             const isAllowed = settings.includes(opt.value);
             opt.disabled = !isAllowed;
             opt.hidden = !isAllowed;
+            if (!isAllowed && selectEl.multiple) opt.selected = false;
         });
 
         gridContainerEl.className = settings.length <= 3 
@@ -1835,7 +1836,7 @@ document.addEventListener("DOMContentLoaded", () => {
         const settings=Array.from(studyTreatmentSettingSelect?.selectedOptions||[]).map(o=>o.value).filter(Boolean);
         return areas.map(clinical_area=>({clinical_area,
             specific_clinical_areas:specific.filter(v=>(specificClinicalAreasMap[clinical_area]||[]).includes(v)),
-            treatment_settings:settings,
+            treatment_settings:settings.filter(s=>getSettingsForAreas(clinical_area).includes(s)),
             min_treatment_line:minTreatmentLineInput?.value ? Number(minTreatmentLineInput.value) : null,
             max_treatment_line:maxTreatmentLineInput?.value ? Number(maxTreatmentLineInput.value) : null
         }));
@@ -1927,6 +1928,12 @@ document.addEventListener("DOMContentLoaded", () => {
                 filterSpecificClinicalAreasSelect,
                 filterSpecificClinicalAreaContainer,
             );
+            const allowedSettings = getSettingsForAreas(filterClinicalAreaSelect.value);
+            Array.from(filterTreatmentSettingSelect?.options || []).forEach(option => {
+                if (!option.value) return;
+                option.hidden = option.disabled = !allowedSettings.includes(option.value);
+            });
+            if (filterTreatmentSettingSelect?.value && !allowedSettings.includes(filterTreatmentSettingSelect.value)) filterTreatmentSettingSelect.value = "";
             fetchAndRenderTrials();
         });
     }
@@ -4842,6 +4849,8 @@ document.addEventListener("DOMContentLoaded", () => {
         if (!studyMapCanvasOuter) return;
         studyMapCanvasOuter.innerHTML = "";
         const selectedArea = mapClinicalArea.value;
+        const allowedSettings = getSettingsForAreas(selectedArea);
+        mapSetting?.querySelectorAll("input[data-map-value]").forEach(input => {input.closest("label").style.display = allowedSettings.includes(input.value) ? "flex" : "none";});
         const settings = getSettingsForAreas(selectedArea).filter(setting => checkedMapValues(mapSetting).includes(setting));
         const types = checkedMapValues(mapStudyType);
         const knownSpecifics = specificClinicalAreasMap[selectedArea] || [];

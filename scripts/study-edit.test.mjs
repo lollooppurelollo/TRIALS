@@ -32,8 +32,8 @@ test('precompila la modifica usando le aree selezionate senza errori di ambito',
  assert.equal(calls.further[0].values.ESR1mut,true);
 });
 test('carica studi senza codice, sottotipo o linee senza inventare valori',()=>{
- const {context,calls}=setup();context.applyStudyImportToForm({...study,study_code:null,specific_clinical_areas:null,treatment_setting:'Localmente Avanzato',min_treatment_line:null,max_treatment_line:null});
- assert.deepEqual(calls.generated,[['Mammella']]);assert.equal(context.studyTreatmentSettingSelect.value,'Localmente Avanzato');assert.equal(context.minTreatmentLineInput.value,'');assert.equal(context.maxTreatmentLineInput.value,'');
+ const {context,calls}=setup();context.applyStudyImportToForm({...study,study_code:null,clinical_areas:['Polmone'],specific_clinical_areas:null,treatment_setting:'Localmente Avanzato',min_treatment_line:null,max_treatment_line:null});
+ assert.deepEqual(calls.generated,[['Polmone']]);assert.equal(context.studyTreatmentSettingSelect.value,'Localmente Avanzato');assert.equal(context.minTreatmentLineInput.value,'');assert.equal(context.maxTreatmentLineInput.value,'');
 });
 test('conserva codice e descrizione del braccio singolo per il successivo salvataggio',()=>{
  const {context}=setup();context.applyStudyImportToForm(study);
