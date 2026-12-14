@@ -2372,6 +2372,9 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
     if (searchForm) {
+        document.querySelectorAll('input[name="patient_study_type"]').forEach(radio=>radio.addEventListener('change',()=>{
+            if(window._ctgovPatientData)searchForm.requestSubmit();
+        }));
         // Prefetch silenzioso in background al caricamento della pagina paziente per ricerca istantanea
         getStudies().catch(() => {});
 
@@ -2396,17 +2399,19 @@ document.addEventListener("DOMContentLoaded", () => {
                 furtherSpecifics: collectFurtherSpecifics(document.getElementById("patientFurtherSpecificsList")),
             };
             const studies = await getStudies();
-            const filteredStudies = studies.filter(study => matchesPatient(study, patientData));
+            const typeFilter = document.querySelector("input[name=patient_study_type]:checked")?.value || "all";
+            const filteredStudies = studies.filter(study => matchesPatient(study, patientData) && TrialsRegistry.matchesType(study, typeFilter));
             renderSearchResults(filteredStudies, "patient");
             status.textContent = `${filteredStudies.length} studi trovati.`;
             // Mostra la sezione CT.gov e memorizza i dati del paziente
+            ctgovSearchClient.reset();
             window._ctgovPatientData = patientData;
             window._ctgovEnabledParams = {
                 area: true,        // Selezionato di default
                 specific: !!patientData.specificClinicalAreas, // Selezionato di default se presente
                 setting: true,     // Selezionato di default
                 line: false,       // Deselezionato di default (selezionabile a scelta del medico)
-                further: {}        // Tutti deselezionati di default (selezionabili a scelta del medico)
+                further: Object.fromEntries(Object.entries(patientData.furtherSpecifics || {}).filter(([,v])=>v !== undefined && v !== null && v !== "").map(([k])=>[k,true]))
             };
 
             const ctgovSection = document.getElementById("ctgovSection");
@@ -2890,7 +2895,7 @@ document.addEventListener("DOMContentLoaded", () => {
                     labelText = `${key}: ${patientVal}`;
                 }
 
-                // Default: DESELEZIONATE (false) tranne se il medico le clicca manualmente per attivarle
+                // Le specifiche del profilo sono attive salvo scelta diversa del medico.
                 const isEnabled = enabled.further ? enabled.further[key] === true : false;
 
                 container.appendChild(createPill("🧪", labelText, isEnabled, () => {
@@ -2905,60 +2910,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
     /** Costruisce i parametri query per l'API CT.gov v2 incorporando tutte le informazioni paziente e sinonimi */
     function buildCtgovParams(patientData, countryFilter, statusFilter, studyTypeFilter) {
-        const queryParts = [];
-        const enabled = window._ctgovEnabledParams || {};
-
-        // 1. Area Clinica Principale
-        if (enabled.area !== false && patientData.clinicalAreas) {
-            const areaSynonyms = CTGOV_AREA_MAP[patientData.clinicalAreas];
-            if (areaSynonyms) queryParts.push(`(${areaSynonyms})`);
-        }
-
-        // 2. Setting del Trattamento — RIMOSSO DALLA QUERY API
-        // Il setting viene ora usato SOLO per classificazione client-side in analyzeCtgovStudy.
-        // Motivo: molti studi metastatici validi non usano esplicitamente la parola "metastatic" nel titolo/summary.
-
-        // 3. Linea di trattamento (solo se esplicitamente abilitata dal medico)
-        if (enabled.line === true && patientData.treatmentLine !== null && patientData.treatmentLine !== undefined) {
-            const lineSynonyms = CTGOV_LINE_MAP[patientData.treatmentLine];
-            if (lineSynonyms) queryParts.push(`(${lineSynonyms})`);
-        }
-
-        // 4. Sottotipo Specifico
-        if (enabled.specific !== false && patientData.specificClinicalAreas) {
-            const specificSynonyms = CTGOV_SPECIFIC_MAP[patientData.specificClinicalAreas];
-            if (specificSynonyms) {
-                queryParts.push(`(${specificSynonyms})`);
-            } else {
-                queryParts.push(`("${patientData.specificClinicalAreas}")`);
-            }
-        }
-
-        // 5. Specifiche Ulteriori — SEMPRE GESTITE CLIENT-SIDE, MAI NELLA QUERY API
-        // Motivo: molti studi validi non menzionano esplicitamente l'istologia o il biomarcatore
-        // nel titolo/summary (es. uno studio NSCLC include ADK senza scriverlo).
-        // Aggiungere questi termini alla query API causa una riduzione drastica e artificiale
-        // dei risultati (es. 190 studi → 22). La classificazione avviene in analyzeCtgovStudy.
-
-        // Filtro tipo studio tramite query syntax
-        if (studyTypeFilter === "INTERVENTIONAL") {
-            queryParts.push("AREA[StudyType]INTERVENTIONAL");
-        }
-
-        const queryTerm = queryParts.join(" AND ") || "cancer";
-
-        // pageSize=400 per massima copertura; il filtro location è gestito client-side
-        // sulla base dei dati strutturati locations[].country (più affidabile di query.locn testuale)
-        const params = new URLSearchParams({
-            "query.term": queryTerm,
-            "pageSize": "400",
-            "format": "json",
-        });
-        if (statusFilter !== "all") params.set("filter.overallStatus", statusFilter);
-        if (countryFilter && countryFilter !== "all") {
-            params.set("query.locn", countryFilter);
-        }
-        return params;
+        return TrialsRegistry.buildParams(patientData,countryFilter,statusFilter,studyTypeFilter,window._ctgovEnabledParams||{},CTGOV_AREA_MAP);
     }
 
     const CTGOV_REGEX_MAP = {
@@ -3183,283 +3135,16 @@ document.addEventListener("DOMContentLoaded", () => {
     };
 
     /** Determina lo stato effettivo di arruolamento di un centro (facility) su ClinicalTrials.gov */
-    function getCtgovFacilityStatus(loc, overallStatus) {
-        const raw = String(loc?.status || overallStatus || "").trim().toUpperCase();
-        if (raw === "RECRUITING") {
-            return {
-                code: "RECRUITING",
-                label: "attivo / arruolante",
-                badge: "🟢",
-                isRecruiting: true,
-                isPending: false,
-                isClosed: false,
-                bgClass: "bg-emerald-50 text-emerald-900 border-emerald-300"
-            };
-        }
-        if (raw === "NOT_YET_RECRUITING") {
-            return {
-                code: "NOT_YET_RECRUITING",
-                label: "apertura imminente",
-                badge: "🟡",
-                isRecruiting: false,
-                isPending: true,
-                isClosed: false,
-                bgClass: "bg-amber-50 text-amber-900 border-amber-300"
-            };
-        }
-        if (raw === "ACTIVE_NOT_RECRUITING") {
-            return {
-                code: "ACTIVE_NOT_RECRUITING",
-                label: "arruolamento terminato",
-                badge: "🔴",
-                isRecruiting: false,
-                isPending: false,
-                isClosed: true,
-                bgClass: "bg-rose-50 text-rose-900 border-rose-300"
-            };
-        }
-        if (raw === "COMPLETED") {
-            return {
-                code: "COMPLETED",
-                label: "completato",
-                badge: "⚪",
-                isRecruiting: false,
-                isPending: false,
-                isClosed: true,
-                bgClass: "bg-slate-100 text-slate-700 border-slate-300"
-            };
-        }
-        if (raw === "WITHDRAWN") {
-            return {
-                code: "WITHDRAWN",
-                label: "ritirato",
-                badge: "🔴",
-                isRecruiting: false,
-                isPending: false,
-                isClosed: true,
-                bgClass: "bg-rose-50 text-rose-900 border-rose-300"
-            };
-        }
-        if (raw === "TERMINATED") {
-            return {
-                code: "TERMINATED",
-                label: "interrotto",
-                badge: "🔴",
-                isRecruiting: false,
-                isPending: false,
-                isClosed: true,
-                bgClass: "bg-rose-50 text-rose-900 border-rose-300"
-            };
-        }
-        if (raw === "SUSPENDED") {
-            return {
-                code: "SUSPENDED",
-                label: "sospeso",
-                badge: "🔴",
-                isRecruiting: false,
-                isPending: false,
-                isClosed: true,
-                bgClass: "bg-rose-50 text-rose-900 border-rose-300"
-            };
-        }
-        if (raw === "ENROLLING_BY_INVITATION") {
-            return {
-                code: "ENROLLING_BY_INVITATION",
-                label: "solo su invito",
-                badge: "🔵",
-                isRecruiting: false,
-                isPending: false,
-                isClosed: false,
-                bgClass: "bg-blue-50 text-blue-900 border-blue-300"
-            };
-        }
-        return {
-            code: raw || "UNKNOWN",
-            label: raw ? raw.toLowerCase() : "stato non indicato",
-            badge: "⚪",
-            isRecruiting: false,
-            isPending: false,
-            isClosed: false,
-            bgClass: "bg-slate-100 text-slate-700 border-slate-300"
-        };
-    }
-
-    /** Analizza lo studio CT.gov restituendo i centri in Italia e la verifica testuale dei criteri con Regex a confini di parola */
+    function getCtgovFacilityStatus(loc) { return TrialsRegistry.facilityStatus(loc); }
     function analyzeCtgovStudy(study, patientData, enabledParams) {
-        const proto = study.protocolSection || {};
-        const idMod = proto.identificationModule || {};
-        const statusMod = proto.statusModule || {};
-        const descMod = proto.descriptionModule || {};
-        const locMod = proto.contactsLocationsModule || {};
-        const eligMod = proto.eligibilityModule || {};
-        const condMod = proto.conditionsModule || {};
-
-        const overallStatus = statusMod.overallStatus || "";
-        const locations = locMod.locations || [];
-        const isItalianLoc = l => l.country && /ital/i.test(l.country);
-        const italianLocs = locations.filter(isItalianLoc);
-
-        const itStatusList = italianLocs.map(l => ({
-            loc: l,
-            statusInfo: getCtgovFacilityStatus(l, overallStatus)
-        }));
-
-        const activeItalyLocs = itStatusList.filter(item => item.statusInfo.isRecruiting);
-        const pendingItalyLocs = itStatusList.filter(item => item.statusInfo.isPending);
-        const closedItalyLocs = itStatusList.filter(item => item.statusInfo.isClosed);
-
-        const hasItalySite = italianLocs.length > 0;
-        const hasActiveItalySite = activeItalyLocs.length > 0;
-        const hasPendingItalySite = pendingItalyLocs.length > 0;
-
-        // Corpus di testo ampliato: include titolo ufficiale, condizioni, keyword, bracci e criteri
-        const armsMod = proto.armsInterventionsModule || {};
-        const condKeywords = proto.conditionsModule?.keywords || [];
-        const armsText = (armsMod.interventions || []).map(i => `${i.name || ''} ${i.description || ''}`).join(" ");
-        const text = (
-            (idMod.briefTitle || "") + " " +
-            (idMod.officialTitle || "") + " " +
-            (descMod.briefSummary || "") + " " +
-            (descMod.detailedDescription || "") + " " +
-            (eligMod.eligibilityCriteria || "") + " " +
-            (condMod.conditions ? condMod.conditions.join(" ") : "") + " " +
-            condKeywords.join(" ") + " " +
-            armsText
-        );
-
-        const confirmed = [];
-        const unconfirmed = [];
-        const enabled = enabledParams || {};
-
-        // Setting del Trattamento — classificazione client-side
-        // Per "Metastatico": se lo studio NON è esplicitamente adiuvante/neoadiuvante → compatibile.
-        // Logica: studi privi di indicazione di setting si assumono metastatici (la maggior parte degli RCT oncologici).
-        if (enabled.setting !== false && patientData.treatmentSetting) {
-            const setting = patientData.treatmentSetting;
-            const adjuvantRx = /\b(adjuvant|neoadjuvant|neo-adjuvant|post-?operative|pre-?operative|early[\s-]stage|perioperative|curative[\s-]intent|resect(able|ed)|localized)\b/i;
-            const metastaticRx = /\b(metastatic|metastases?|advanced|stage\s*(iv|4)|disseminated|unresectable|inoperable|palliative)\b/i;
-
-            if (setting === "Metastatico") {
-                // Compatibile se: menziona metastatic/advanced, OPPURE non menziona esplicitamente adiuvante/neoadiuvante
-                const isExplicitlyNonMetastatic = adjuvantRx.test(text) && !metastaticRx.test(text);
-                if (isExplicitlyNonMetastatic) unconfirmed.push("Setting: Metastatico");
-                else confirmed.push("Setting: Metastatico");
-            } else if (setting === "Localmente Avanzato") {
-                const locallyAdvRx = /\b(locally\s+advanced|unresectable|stage\s*III|locoregional|loco-regional|chemoradiat|chemoradiotherapy|definitive\s+chemo|concurrent\s+CRT|CRT)\b/i;
-                // Escludiamo se è esplicitamente stage IV/metastatico senza menzione locoregionale
-                const explicitlyMetaRx = /\b(metastatic|stage\s*(iv|4)|disseminated)\b/i;
-                if (locallyAdvRx.test(text)) confirmed.push("Setting: Localmente Avanzato");
-                else if (explicitlyMetaRx.test(text)) unconfirmed.push("Setting: Localmente Avanzato");
-                else confirmed.push("Setting: Localmente Avanzato"); // non specificato → assume compatibile
-            } else if (setting === "Adiuvante") {
-                const adiuvRx = /\b(adjuvant|post-?operative|post-?resection|postoperative)\b/i;
-                if (adiuvRx.test(text)) confirmed.push("Setting: Adiuvante");
-                else unconfirmed.push("Setting: Adiuvante");
-            } else if (setting === "Neo-adiuvante") {
-                const neoAdjRx = /\b(neoadjuvant|neo-adjuvant|pre-?operative|preoperative|induction|primary\s*systemic|perioperative)\b/i;
-                if (neoAdjRx.test(text)) confirmed.push("Setting: Neo-adiuvante");
-                else unconfirmed.push("Setting: Neo-adiuvante");
-            }
-        }
-
-        // Linea di trattamento
-        if (enabled.line === true && patientData.treatmentLine !== null && patientData.treatmentLine !== undefined) {
-            const l = patientData.treatmentLine;
-            const rx = CTGOV_REGEX_MAP[l] || new RegExp(`\\b${l}\\b`, "i");
-            if (rx.test(text)) confirmed.push(`${l}ª linea`);
-            else unconfirmed.push(`${l}ª linea`);
-        }
-
-        // Sottotipo
-        if (enabled.specific !== false && patientData.specificClinicalAreas) {
-            const sca = patientData.specificClinicalAreas;
-            const rx = CTGOV_REGEX_MAP[sca] || new RegExp(`\\b${sca.replace(/[-/\\^$*+?.()|[\]{}]/g, '\\$&')}\\b`, "i");
-            if (rx.test(text)) confirmed.push(sca);
-            else unconfirmed.push(sca);
-        }
-
-        // Specifiche Ulteriori (solo quelle attive / spuntate dal medico) — classificazione client-side
-        //
-        // LOGICA UMBRELLA per istologie generali (ADK, SCC, Squamoso, SCLC):
-        //   - Lo studio menziona esplicitamente l'istologia → CONFERMATO ✅
-        //   - Lo studio menziona SOLO l'istologia opposta (es. squamoso ma non ADK) → DA VERIFICARE ⚠️
-        //   - Lo studio non specifica l'istologia (es. "NSCLC") → CONFERMATO ✅ (assume include tutti)
-        //
-        // LOGICA STANDARD per biomarcatori molecolari (EGFR, KRAS, ALK, PDL1, ecc.):
-        //   - Il marcatore è menzionato nel testo → CONFERMATO ✅
-        //   - Non è menzionato → DA VERIFICARE ⚠️
-
-        // Definizione dei termini umbrella (istologie generali che si escludono a vicenda)
-        const HISTOLOGY_UMBRELLA = {
-            "ADK": {
-                matchRx: /\b(adenocarcinoma|adenocarcinomas|ADK|glandular carcinoma|acinar|mucinous|non-squamous)\b/i,
-                excludeRx: /\b(squamous(?:\s+cell)?(?:\s+carcinoma)?|SCC|epidermoid|squamoso)\b/i,
-            },
-            "SCC": {
-                matchRx: /\b(squamous(?:\s+cell)?(?:\s+carcinoma)?|SCC|epidermoid|squamoso)\b/i,
-                excludeRx: /\b(adenocarcinoma|ADK|non-squamous|glandular)\b/i,
-            },
-            "Squamoso": {
-                matchRx: /\b(squamous(?:\s+cell)?(?:\s+carcinoma)?|SCC|epidermoid|squamoso)\b/i,
-                excludeRx: /\b(adenocarcinoma|ADK|non-squamous|glandular)\b/i,
-            },
-            "Adenocarcinoma": {
-                matchRx: /\b(adenocarcinoma|adenocarcinomas|ADK|glandular|acinar|non-squamous)\b/i,
-                excludeRx: /\b(squamous(?:\s+cell)?(?:\s+carcinoma)?|SCC|epidermoid)\b/i,
-            },
-            "Squamocellulare": {
-                matchRx: /\b(squamous(?:\s+cell)?(?:\s+carcinoma)?|SCC|epidermoid|squamocellulare)\b/i,
-                excludeRx: /\b(adenocarcinoma|ADK|non-squamous|glandular)\b/i,
-            },
-            "SCLC": {
-                matchRx: /\b(SCLC|small[\s-]cell(?:\s+lung)?(?:\s+cancer)?|small\s+cell\s+carcinoma)\b/i,
-                excludeRx: /\b(NSCLC|non-small[\s-]cell|adenocarcinoma|squamous)\b/i,
-            },
+        const settings={
+          "Metastatico": /\b(metastatic|metastases|stage iv|stage 4)\b/i,
+          "Localmente Avanzato": /\b(locally advanced|stage iii|locoregional)\b/i,
+          "Adiuvante": /\b(adjuvant|postoperative|post-operative)\b/i,
+          "Neo-adiuvante": /\b(neoadjuvant|neo-adjuvant|preoperative|pre-operative)\b/i
         };
-
-        if (enabled.further && typeof enabled.further === "object") {
-            Object.entries(enabled.further).forEach(([k, isEnabled]) => {
-                if (isEnabled === true) {
-                    const patientVal = patientData.furtherSpecifics ? patientData.furtherSpecifics[k] : undefined;
-                    let label = k;
-                    if (k === "PDL1" || (patientVal && typeof patientVal === "object")) label = formatPDL1Value(patientVal);
-                    else if (typeof patientVal === "number") label = `${k}: ${patientVal}`;
-
-                    if (HISTOLOGY_UMBRELLA[k]) {
-                        // Logica umbrella: assume compatibile se l'istologia non è esplicitamente esclusa
-                        const { matchRx, excludeRx } = HISTOLOGY_UMBRELLA[k];
-                        if (matchRx.test(text)) {
-                            confirmed.push(label);          // Istologia esplicitamente menzionata ✅
-                        } else if (excludeRx.test(text)) {
-                            unconfirmed.push(label);        // Solo istologia opposta menzionata ⚠️
-                        } else {
-                            confirmed.push(label);          // Nessuna specifica istologica → assume compatibile ✅
-                        }
-                    } else {
-                        // Logica standard per biomarcatori molecolari (EGFR, KRAS, ALK, PDL1, ecc.)
-                        const rx = CTGOV_REGEX_MAP[k] || new RegExp(`\\b${k.replace(/[-/\\^$*+?.()|[\]{}]/g, '\\$&')}\\b`, "i");
-                        if (rx.test(text)) confirmed.push(label);
-                        else unconfirmed.push(label);
-                    }
-                }
-            });
-        }
-
-        return {
-            hasItalySite,
-            hasActiveItalySite,
-            hasPendingItalySite,
-            activeItalyCount: activeItalyLocs.length,
-            pendingItalyCount: pendingItalyLocs.length,
-            closedItalyCount: closedItalyLocs.length,
-            totalItalyCount: italianLocs.length,
-            itStatusList,
-            confirmed,
-            unconfirmed,
-            isCompleteMatch: unconfirmed.length === 0,
-        };
+        return TrialsRegistry.analyze(study,patientData,enabledParams,CTGOV_REGEX_MAP,settings);
     }
-
     /** Tronca il testo a maxLen caratteri con ellissi */
     function truncateText(text, maxLen) {
         if (!text || text.length <= maxLen) return text || "";
@@ -3497,7 +3182,7 @@ document.addEventListener("DOMContentLoaded", () => {
         // Centri — mostra con precisione lo stato effettivo di ciascun centro di arruolamento
         let centersHtml = "<span class='text-slate-400 text-xs'>Nessun centro registrato su ClinicalTrials.gov</span>";
         if (locations.length > 0) {
-            const isItalianLoc = l => l.country && /ital/i.test(l.country);
+            const isItalianLoc = TrialsRegistry.isItalian;
             const italianLocs = locations.filter(isItalianLoc);
             if (italianLocs.length > 0) {
                 // Ordina: prima attivi (🟢), poi apertura imminente (🟡), poi chiusi/ritirati (🔴/⚪)
@@ -3549,36 +3234,19 @@ document.addEventListener("DOMContentLoaded", () => {
             }
         }
 
-        // Badge di verifica e avviso per criteri non confermati nel testo
-        let matchBadgeHtml = "";
-        if (analysis) {
-            if (analysis.isCompleteMatch) {
-                matchBadgeHtml = `
-                    <div class="mt-2.5 p-2 bg-emerald-50 border border-emerald-200 rounded-lg text-xs text-emerald-900 flex items-center gap-2">
-                        <span>✅</span> <strong class="font-semibold">Corrispondenza Completa:</strong> tutti i criteri attivi del paziente sono stati confermati o inclusi nella ricerca.
-                    </div>`;
-            } else {
-                matchBadgeHtml = `
-                    <div class="mt-2.5 p-2.5 bg-amber-50 border border-amber-200 rounded-lg text-xs text-amber-900">
-                        <div class="flex items-center gap-1.5 font-bold mb-1">
-                            <span>⚠️</span> <span>Criteri da verificare manualmente nel protocollo:</span>
-                        </div>
-                        <p class="text-amber-800 text-[11px]">
-                            Non è stato possibile verificare esplicitamente nel testo sintetico: <strong>${escapeHtml(analysis.unconfirmed.join(", "))}</strong>. 
-                            Verificare i criteri di inclusione dettagliati su ClinicalTrials.gov.
-                        </p>
-                    </div>`;
-            }
-        }
-
+        const matchBadgeHtml = analysis ? `
+            <div class="mt-2.5 p-2.5 bg-amber-50 border border-amber-200 rounded-lg text-xs text-amber-900">
+                <strong>Candidato da valutare: eleggibilità non confermata.</strong>
+                ${(analysis.evidence||[]).map(e=>`<div>${escapeHtml(e.label)}: ${escapeHtml(e.locations.length?e.locations.join("; "):"non documentato nel testo del registro")}</div>`).join("")}
+                <p class="mt-1">La presenza di un termine, anche tra le esclusioni, non prova l’idoneità. Verificare criteri e coorte applicabile.</p>
+            </div>` : "";
         const italyBadgeHtml = analysis?.hasActiveItalySite
-            ? `<span class="text-xs font-semibold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-900 border border-emerald-300">🇮🇹 ${analysis.activeItalyCount} ${analysis.activeItalyCount === 1 ? 'Centro attivo' : 'Centri attivi'} in Italia</span>`
+            ? `<span class="text-xs font-semibold">🇮🇹 ${analysis.activeItalyCount} sedi registrate come arruolanti</span>`
             : analysis?.hasPendingItalySite
-            ? `<span class="text-xs font-semibold px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-300">🟡 Centri in attivazione in Italia</span>`
-            : analysis?.hasItalySite
-            ? `<span class="text-xs font-semibold px-2 py-0.5 rounded-full bg-rose-100 text-rose-800 border border-rose-300">🔴 Centri arruolamento terminato</span>`
-            : "";
-
+            ? `<span class="text-xs font-semibold">🇮🇹 Sedi non ancora arruolanti</span>`
+            : analysis?.unknownItalyCount
+            ? `<span class="text-xs font-semibold">🇮🇹 Stato delle sedi da verificare</span>`
+            : analysis?.hasItalySite ? `<span class="text-xs font-semibold">🇮🇹 Sedi registrate non arruolanti</span>` : "";
         const card = document.createElement("div");
         card.className = "ctgov-card";
         card.innerHTML = `
@@ -3616,8 +3284,9 @@ document.addEventListener("DOMContentLoaded", () => {
                 </div>
             </div>
             ${summary ? `<p class="text-xs text-slate-600 leading-relaxed mb-2">${summary}</p>` : ""}
+            <p class="text-xs text-slate-500">Ultimo aggiornamento del registro: ${escapeHtml(statusMod.lastUpdatePostDateStruct?.date || "non indicato")}</p>
             <div>
-                <span class="text-[9px] font-bold text-slate-400 uppercase tracking-wider">Centri disponibili</span>
+                <span class="text-[9px] font-bold text-slate-400 uppercase tracking-wider">Sedi riportate nel registro</span>
                 ${centersHtml}
             </div>
             ${matchBadgeHtml}
@@ -3634,13 +3303,16 @@ document.addEventListener("DOMContentLoaded", () => {
         if (!euctrLink) return;
 
         const params = buildCtgovParams(patientData, "all", "all", "INTERVENTIONAL");
-        const queryTerm = params.get("query.term") || "cancer";
+        const queryTerm = params.get("query.cond") || "cancer";
         
         euctrLink.href = `https://www.clinicaltrialsregister.eu/ctr-search/search?query=${encodeURIComponent(queryTerm)}&country=it`;
     }
 
     /** Esegue la ricerca su CT.gov, ordina e raggruppa in 4 sezioni gerarchiche */
+    const ctgovSearchClient = TrialsRegistry.createSearchClient(fetch);
+    let ctgovRenderGeneration=0;
     async function runCtgovSearch(loadMore = false) {
+        const renderGeneration = loadMore ? ctgovRenderGeneration : ++ctgovRenderGeneration;
         const patientData = window._ctgovPatientData;
         if (!patientData) return;
 
@@ -3684,23 +3356,16 @@ document.addEventListener("DOMContentLoaded", () => {
         try {
             const params = buildCtgovParams(patientData, countryFilter, statusFilter, studyTypeFilter);
             
-            if (loadMore && window._ctgovNextPageToken) {
-                params.set("pageToken", window._ctgovNextPageToken);
-            }
-
-            const res = await fetch(`https://clinicaltrials.gov/api/v2/studies?${params.toString()}`);
-            if (!res.ok) throw new Error(`HTTP ${res.status}`);
-            const data = await res.json();
-            const rawStudies = data.studies || [];
+            const data = await ctgovSearchClient.search(params,{more:loadMore});
+            if (!data || renderGeneration !== ctgovRenderGeneration) return;
+            const rawStudies = data.studies;
 
             if (tempSpinner && tempSpinner.parentNode) {
                 tempSpinner.parentNode.removeChild(tempSpinner);
             }
             if (loadMoreBtn) loadMoreBtn.disabled = false;
 
-            if (!loadMore) {
-                ctgovResults.innerHTML = "";
-            }
+            ctgovResults.innerHTML = "";
 
             if (rawStudies.length === 0 && !loadMore) {
                 ctgovResults.innerHTML = `
@@ -3718,54 +3383,40 @@ document.addEventListener("DOMContentLoaded", () => {
             const italyActivePartial  = [];
             const italyPending        = [];
             const italyClosed         = [];
+            const italyUnknown = [];
             const intlComplete        = [];
             const intlPartial         = [];
 
-            const activeCountryFilter = countryFilter; // "Italy" o "all"
-
-            rawStudies.forEach(s => {
-                const analysis = analyzeCtgovStudy(s, patientData, enabledParams);
-                s._analysis = analysis;
-                if (analysis.hasItalySite) {
-                    if (analysis.hasActiveItalySite) {
-                        if (analysis.isCompleteMatch) italyActiveComplete.push(s);
-                        else italyActivePartial.push(s);
-                    } else if (analysis.hasPendingItalySite) {
-                        italyPending.push(s);
-                    } else {
-                        // Centri italiani presenti ma nessuno arruolante
-                        if (statusFilter !== "RECRUITING") {
-                            italyClosed.push(s);
-                        }
-                    }
-                } else {
-                    // Se il filtro è "Italy", non mostriamo gli studi senza centri italiani
-                    if (activeCountryFilter === "Italy") return;
-                    if (analysis.isCompleteMatch) intlComplete.push(s);
-                    else intlPartial.push(s);
-                }
+            const areaUnknown=[];
+            const buckets={italyActiveComplete,italyActivePartial,italyPending,italyClosed,italyUnknown,intlComplete,intlPartial,areaUnknown};
+            rawStudies.forEach(s=>{
+                const analysis=analyzeCtgovStudy(s,patientData,enabledParams);s._analysis=analysis;
+                const key=TrialsRegistry.groupKey(analysis,countryFilter,statusFilter);
+                if(key)buckets[key].push(s);
             });
 
             const groups = [
-                { title: "🇮🇹 Studi con Centri Attivi in Italia — Corrispondenza Completa", subtitle: "Arruolamento attualmente attivo ed effettivo nei centri italiani; soddisfano tutti i criteri", items: italyActiveComplete, badgeBg: "bg-emerald-100 text-emerald-900 border-emerald-300" },
-                { title: "🇮🇹 Studi con Centri Attivi in Italia — Criteri Parziali / Da Verificare", subtitle: "Centri italiani attualmente attivi; alcuni criteri richiedono verifica manuale nel protocollo", items: italyActivePartial, badgeBg: "bg-amber-100 text-amber-900 border-amber-300" },
-                { title: "🟡 Studi con Centri in Attivazione in Italia", subtitle: "Centri italiani registrati ma non ancora arruolanti (apertura imminente)", items: italyPending, badgeBg: "bg-amber-50 text-amber-900 border-amber-200" },
+                { title: "🇮🇹 Studi con Centri Attivi in Italia — Termini del profilo presenti", subtitle: "Sedi indicate come arruolanti nel registro; eleggibilità da verificare", items: italyActiveComplete, badgeBg: "bg-emerald-100 text-emerald-900 border-emerald-300" },
+                { title: "🇮🇹 Studi con Centri Attivi in Italia — Criteri Parziali / Da Verificare", subtitle: "Sedi indicate come arruolanti nel registro; alcuni criteri richiedono verifica manuale", items: italyActivePartial, badgeBg: "bg-amber-100 text-amber-900 border-amber-300" },
+                { title: "🟡 Studi con Centri in Attivazione in Italia", subtitle: "Sedi registrate come non ancora arruolanti; data di apertura non confermata", items: italyPending, badgeBg: "bg-amber-50 text-amber-900 border-amber-200" },
+                { title: "⚪ Sedi italiane: stato non documentato o su invito", subtitle: "Lo stato generale dello studio non conferma quello della sede", items: italyUnknown, badgeBg: "bg-slate-100 text-slate-800 border-slate-300" },
                 { title: "🔴 Studi con Centri in Italia ad Arruolamento Chiuso", subtitle: "Centri italiani con arruolamento terminato o completato", items: italyClosed, badgeBg: "bg-rose-50 text-rose-900 border-rose-200" },
-                { title: "🌍 Studi Internazionali — Corrispondenza Completa", subtitle: "Studi esteri che soddisfano tutti i criteri", items: intlComplete, badgeBg: "bg-blue-100 text-blue-900 border-blue-300" },
+                { title: "🌍 Studi Internazionali — Termini del profilo presenti", subtitle: "Termini del profilo trovati nel registro; eleggibilità da verificare", items: intlComplete, badgeBg: "bg-blue-100 text-blue-900 border-blue-300" },
                 { title: "🌐 Studi Internazionali — Criteri Parziali / Da Verificare", subtitle: "Studi esteri con requisiti da verificare nel protocollo", items: intlPartial, badgeBg: "bg-slate-100 text-slate-800 border-slate-300" },
+                { title: "Altri record: area clinica o coorte da verificare", subtitle: "Include studi basket e studi su altre patologie senza una coorte esplicita per l’area selezionata nei titoli, nelle condizioni o nelle inclusioni. Sono conservati per la verifica, senza presentarli come compatibili.", items: areaUnknown, badgeBg: "bg-slate-100 text-slate-800 border-slate-300", collapsed:true },
             ];
 
             let countTotal = rawStudies.length;
-            if (!loadMore) {
+            {
                 const header = document.createElement("div");
                 header.className = "mb-4 flex items-center justify-between";
-                header.innerHTML = `<span class="text-xs font-bold text-slate-500 uppercase tracking-wider">${countTotal}${data.nextPageToken ? '+' : ''} studi recuperati da ClinicalTrials.gov (raggruppati per priorità)</span>`;
+                header.innerHTML = `<span class="text-xs font-bold text-slate-500 uppercase tracking-wider">${countTotal} di ${data.totalCount ?? "totale non disponibile"} studi recuperati; ${groups.reduce((n,g)=>n+g.items.length,0)} record nei gruppi.  ${data.nextPageToken ? "Sono disponibili altre pagine: usa Carica altri risultati." : "Tutte le pagine recuperate."}</span>`;
                 ctgovResults.appendChild(header);
             }
 
             groups.forEach(g => {
                 if (g.items.length === 0) return;
-                const groupSection = document.createElement("div");
+                const groupSection = document.createElement(g.collapsed?"details":"div");
                 groupSection.className = "mb-6 space-y-3";
                 groupSection.innerHTML = `
                     <div class="flex items-center justify-between pb-2 border-b border-slate-200">
@@ -3776,9 +3427,17 @@ document.addEventListener("DOMContentLoaded", () => {
                         <span class="text-xs font-bold px-2.5 py-0.5 rounded-full border ${g.badgeBg}">${g.items.length} ${g.items.length === 1 ? 'studio' : 'studi'}</span>
                     </div>
                 `;
-                const container = document.createElement("div");
-                container.className = "space-y-4 mt-2";
-                g.items.forEach(s => container.appendChild(createCtgovCard(s, patientData, s._analysis)));
+                if(g.collapsed){
+                    const summary=document.createElement("summary");summary.className="cursor-pointer rounded-xl border border-slate-300 bg-slate-50 p-3 text-sm font-bold text-slate-700";
+                    summary.textContent=g.title+" ("+g.items.length+" studi)";
+                    const explanation=document.createElement("p");explanation.className="text-xs text-slate-500";explanation.textContent=g.subtitle;
+                    groupSection.replaceChildren(summary,explanation);
+                }
+                const container=document.createElement("div");container.className="space-y-4 mt-2";
+                let rendered=false;
+                const renderItems=()=>{if(rendered)return;rendered=true;g.items.forEach(s=>container.appendChild(createCtgovCard(s,patientData,s._analysis)));};
+                if(g.collapsed)groupSection.addEventListener("toggle",()=>{if(groupSection.open)renderItems();});
+                else renderItems();
                 groupSection.appendChild(container);
                 ctgovResults.appendChild(groupSection);
             });
@@ -3792,6 +3451,7 @@ document.addEventListener("DOMContentLoaded", () => {
             }
 
         } catch (err) {
+            if (renderGeneration !== ctgovRenderGeneration) return;
             if (tempSpinner && tempSpinner.parentNode) {
                 tempSpinner.parentNode.removeChild(tempSpinner);
             }
@@ -3802,7 +3462,7 @@ document.addEventListener("DOMContentLoaded", () => {
                     <div class="p-6 text-center text-red-500 bg-white border border-red-200 rounded-xl">
                         <i class="fas fa-exclamation-triangle text-2xl mb-2"></i>
                         <p class="text-sm font-medium">Errore durante la ricerca su ClinicalTrials.gov.</p>
-                        <p class="text-xs text-red-400 mt-1">Controllare la connessione internet e riprovare.</p>
+                        <p class="text-xs text-red-400 mt-1">${escapeHtml(err.message || "Riprova tra poco.")}</p>
                     </div>`;
             } else {
                 alert("Impossibile caricare ulteriori studi. Controllare la connessione internet.");

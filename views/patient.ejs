@@ -65,6 +65,16 @@
                    placeholder="Esempio: 1, 2, 3...">
         </div>
 
+        <fieldset class="space-y-2">
+            <legend class="text-sm font-bold text-slate-800">Tipologia di studio nel catalogo locale</legend>
+            <div class="flex flex-wrap gap-2">
+                <label class="cursor-pointer rounded-xl border border-slate-200 px-3 py-2 text-sm has-[:checked]:bg-emerald-50 has-[:checked]:border-emerald-500"><input type="radio" name="patient_study_type" value="all" checked> Tutti</label>
+                <label class="cursor-pointer rounded-xl border border-slate-200 px-3 py-2 text-sm has-[:checked]:bg-emerald-50 has-[:checked]:border-emerald-500"><input type="radio" name="patient_study_type" value="interventional" > Interventistici con e senza farmaco</label>
+                <label class="cursor-pointer rounded-xl border border-slate-200 px-3 py-2 text-sm has-[:checked]:bg-emerald-50 has-[:checked]:border-emerald-500"><input type="radio" name="patient_study_type" value="drug" > Interventistici con farmaco</label>
+                <label class="cursor-pointer rounded-xl border border-slate-200 px-3 py-2 text-sm has-[:checked]:bg-emerald-50 has-[:checked]:border-emerald-500"><input type="radio" name="patient_study_type" value="observational" > Osservazionali</label>
+            </div>
+        </fieldset>
+
         <button type="submit"
                 class="w-full text-white font-bold p-3.5 rounded-xl transition-all duration-200 shadow-md flex items-center justify-center gap-2 text-base cursor-pointer"
                 style="background-color:#10b981;"
@@ -96,7 +106,7 @@
                 </div>
                 <div>
                     <h2 class="text-lg font-bold text-slate-800">Cerca su ClinicalTrials.gov</h2>
-                    <p class="text-xs text-slate-500 mt-0.5">Studi internazionali basati sul profilo paziente</p>
+                    <p class="text-xs text-slate-500 mt-0.5">Potenziali studi dal registro; criteri e apertura delle sedi da verificare</p>
                 </div>
             </div>
             <!-- Filtri -->
@@ -137,6 +147,10 @@
                             <input type="radio" name="ctgov_studytype" value="INTERVENTIONAL" class="sr-only" checked>
                             💉 Interventistici
                         </label>
+                        <label class="ctgov-filter-pill" data-group="studytype" data-val="OBSERVATIONAL">
+                            <input type="radio" name="ctgov_studytype" value="OBSERVATIONAL" class="sr-only">
+                            👁️ Osservazionali
+                        </label>
                         <label class="ctgov-filter-pill" data-group="studytype" data-val="all">
                             <input type="radio" name="ctgov_studytype" value="all" class="sr-only">
                             📋 Tutti
@@ -150,7 +164,7 @@
         <div class="mt-5 pt-4 border-t border-slate-100">
             <div class="flex items-center justify-between mb-2">
                 <span class="block text-[10px] font-bold text-slate-400 uppercase tracking-wider">
-                    Parametri inclusi nella ricerca ClinicalTrials.gov (Clicca sui tag per includere / escludere dalla query)
+                    Profilo per valutare i candidati (clicca sui tag per attivarli o disattivarli)
                 </span>
             </div>
             <div id="ctgovActivePillsContainer" class="flex flex-wrap gap-2 text-xs min-h-[32px]">
