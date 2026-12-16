@@ -9,6 +9,7 @@ import path from "path";
 import { fileURLToPath } from "url";
 import { PDFDocument } from "pdf-lib";
 import sharp from "sharp";
+import {installAdmin} from './lib/admin.js';
 import { normalizeProfiles } from "./lib/study-eligibility.js";
 import { normalizeWeekSettings } from "./lib/study-weeks.js";
 import { createStudyReadHandlers, FILES_META_SQL } from "./lib/study-reads.js";
@@ -21,6 +22,8 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const app = express();
+// Set only the actual trusted proxy addresses/subnets, or a verified fixed hop count.
+if (process.env.TRUST_PROXY) app.set('trust proxy', /^\d+$/.test(process.env.TRUST_PROXY) ? Number(process.env.TRUST_PROXY) : process.env.TRUST_PROXY.split(',').map(s=>s.trim()));
 const PORT = process.env.PORT || 3000;
 
 /* -------------------- PostgreSQL -------------------- */
@@ -208,6 +211,9 @@ app.use("/api/studies", (req, res, next) => {
   }
   next();
 });
+
+await schemaReady;
+await installAdmin(app,pool);
 
 /* -------------------- Helpers -------------------- */
 function toIntOrNull(v) {

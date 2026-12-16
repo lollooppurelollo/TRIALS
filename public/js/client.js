@@ -3623,6 +3623,20 @@ document.addEventListener("DOMContentLoaded", () => {
         );
     }
 
+    const trialNameSearch=document.getElementById('trialNameSearch');
+    const trialNamePanel=document.getElementById('trialNameSearchPanel');
+    const trialNameToggle=document.getElementById('toggleTrialNameSearch');
+    const trialNameStatus=document.getElementById('trialNameSearchStatus');
+    const normalizeTrialName=value=>String(value||'').normalize('NFD').replace(/\p{M}/gu,'').toLowerCase().replace(/[^a-z0-9]/g,'');
+    let trialNameTimer;
+    trialNameSearch?.addEventListener('input',()=>{clearTimeout(trialNameTimer);trialNameTimer=setTimeout(fetchAndRenderTrials,150);});
+    trialNameToggle?.addEventListener('click',()=>{
+        const opening=trialNamePanel.classList.contains('hidden');
+        trialNamePanel.classList.toggle('hidden',!opening);trialNameToggle.setAttribute('aria-expanded',String(opening));
+        if(opening)trialNameSearch.focus();else{trialNameSearch.value='';fetchAndRenderTrials();trialNameToggle.focus();}
+    });
+    trialNameSearch?.addEventListener('keydown',event=>{if(event.key==='Escape'){event.preventDefault();trialNameToggle.click();}});
+
     async function fetchAndRenderTrials() {
         if (!doctorTrialListDiv) return;
         let studies = await getStudies();
@@ -3630,9 +3644,12 @@ document.addEventListener("DOMContentLoaded", () => {
         const sca = filterSpecificClinicalAreasSelect?.value || "";
         const ts = filterTreatmentSettingSelect?.value || "";
         studies = studies.filter(s=>eligibility.matchesScope(s,{area:ca,specific:sca,setting:ts}));
+        const nameQuery=normalizeTrialName(trialNameSearch?.value);
+        if(nameQuery)studies=studies.filter(s=>[s.title,s.study_code].some(v=>normalizeTrialName(v).includes(nameQuery)));
+        if(trialNameStatus)trialNameStatus.textContent=nameQuery?`${studies.length} ${studies.length===1?'studio corrispondente':'studi corrispondenti'} al nome e ai filtri selezionati.`:'';
         doctorTrialListDiv.innerHTML = "";
         if (studies.length === 0) {
-            doctorTrialListDiv.innerHTML = `<div class="p-6 text-center text-gray-500 bg-white rounded-xl shadow-md">Nessuno studio attivo trovato.</div>`;
+            doctorTrialListDiv.innerHTML = `<div class="p-6 text-center text-gray-500 bg-white rounded-xl shadow-md">Nessuno studio corrispondente ai filtri selezionati.</div>`;
             return;
         }
         const bySetting = studies.reduce((acc, s) => {
