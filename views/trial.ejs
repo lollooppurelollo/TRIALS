@@ -25,7 +25,7 @@
         <label for="studyMapSummary" class="block text-sm font-medium text-slate-700">Sintesi per la mappa</label>
         <textarea id="studyMapSummary" rows="2" placeholder="Popolazione, trattamento o attività e obiettivo dello studio"
                   class="mt-1 p-2 w-full border border-slate-200 rounded-lg bg-white text-slate-900 focus:outline-none"></textarea>
-        <p class="text-xs text-slate-500 mt-1">Una o due frasi brevi per orientare il clinico. Se vuota, la mappa usa il sottotitolo.</p>
+        <p class="text-xs text-slate-500 mt-1">La mappa usa questo testo quando la descrizione dello studio è vuota.</p>
       </div>
 
       <!-- CODICE STUDIO (auto-generato, modificabile) -->
@@ -594,7 +594,7 @@
         </fieldset>
 
         <label class="flex items-center gap-2 text-sm font-semibold text-slate-700"><input id="mapShowSubtitles" type="checkbox" checked class="accent-emerald-600">Mostra descrizioni cliniche</label>
-        <p class="text-xs text-slate-500">Le scelte nella stessa categoria si sommano. Il PDF A3 resta su una pagina e segue questi filtri. Il foglio è orizzontale; i pannelli e il testo si adattano agli studi presenti.</p>
+        <p class="text-xs text-slate-500">Le scelte nella stessa categoria si sommano. Il PDF A3 segue questi filtri e mantiene per intero le descrizioni. Se serve un secondo foglio, ciascun sottotipo resta sulla stessa pagina.</p>
 
         <div class="border-t border-slate-100 pt-4 flex flex-col gap-4">
           <span class="block text-xs font-bold text-slate-400 uppercase tracking-wider">Dimensione Caratteri</span>
@@ -618,9 +618,9 @@
 
         <div class="mt-auto border-t border-slate-100 pt-5 flex flex-col gap-3">
           <button id="exportMapPdfBtn" class="w-full py-3 px-4 bg-emerald-600 text-white font-bold rounded-xl hover:bg-emerald-700 transition-colors shadow-md flex items-center justify-center gap-2 text-sm">
-            <i class="fas fa-file-pdf"></i> Esporta PDF A3 (singola pagina)
+            <i class="fas fa-file-pdf"></i> Esporta PDF A3
           </button>
-          <p id="mapPrintStatus" role="status" class="text-xs text-slate-500">Stampa A3 orizzontale su una pagina, con sintesi cliniche e riquadri estesi sui setting ammessi.</p>
+          <p id="mapPrintStatus" role="status" class="text-xs text-slate-500">Stampa A3 orizzontale con sintesi cliniche e setting ammessi.</p>
         </div>
       </div>
 

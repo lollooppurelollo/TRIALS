@@ -4571,12 +4571,24 @@ document.addEventListener("DOMContentLoaded", () => {
             band.append(headers);
             const grid = document.createElement("div");grid.style.cssText = `display:grid;grid-template-columns:${columnTemplate};gap:8px;align-items:stretch;`;
             for (const segment of bandModel.segments) {
-                const {study,start,end,lane} = segment, card = document.createElement("button");card.type = "button";
+                const {study,start,end,lane,biomarkers} = segment, card = document.createElement("button");card.type = "button";
                 const color = getHarmoniousColor(selectedArea, specific), activation = String(study.status || "").toLowerCase() === "in_attivazione";
                 card.dataset.studyId = study.id; card.dataset.settings = settings.slice(start,end).join("|");
-                card.title = [study.title, globalThis.TrialsStudyMap.descriptionFor(study), study.subtitle, settings.slice(start,end).join(" · ")].filter(Boolean).join("\n");
+                card.title = [study.title, globalThis.TrialsStudyMap.descriptionFor(study), study.subtitle, ...(biomarkers || []), settings.slice(start,end).join(" · ")].filter(Boolean).join("\n");
                 card.style.cssText = `grid-column:${start+1} / ${end+1};grid-row:${lane+1};padding:10px 12px;border-radius:9px;border:2px ${activation?'dashed':'solid'} ${color.border};background:#fff;text-align:left;overflow-wrap:anywhere;box-shadow:0 1px 3px #0001;`;
-                const cardTitle = document.createElement("div");cardTitle.className = "map-card-title";cardTitle.textContent = study.title || "";cardTitle.style.cssText = "font-size:var(--map-title-size,14px);line-height:1.3;font-weight:800;";card.append(cardTitle);
+                const cardTitle = document.createElement("div");
+                cardTitle.className = "map-card-title";
+                cardTitle.style.cssText = "display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 6px;font-size:var(--map-title-size,14px);line-height:1.3;font-weight:800;";
+                const studyName = document.createElement("span");
+                studyName.textContent = study.title || "";
+                cardTitle.append(studyName);
+                for (const marker of biomarkers || []) {
+                    const badge = document.createElement("span");
+                    badge.className = "inline-flex rounded-md bg-purple-100 px-1.5 py-0.5 text-xs font-semibold text-purple-900";
+                    badge.textContent = marker;
+                    cardTitle.append(badge);
+                }
+                card.append(cardTitle);
                 if (mapShowSubtitles?.checked && globalThis.TrialsStudyMap.descriptionFor(study)) {
                     const subtitle = document.createElement("div");subtitle.className = "map-card-subtitle";subtitle.textContent = globalThis.TrialsStudyMap.descriptionFor(study);subtitle.style.cssText = "font-size:var(--map-subtitle-size,11px);line-height:1.4;color:#475569;margin-top:5px;";card.append(subtitle);
                 }
@@ -4609,7 +4621,7 @@ document.addEventListener("DOMContentLoaded", () => {
         });
     }
 
-    // A3 singola pagina: stesso modello e stessi setting della mappa a schermo.
+    // Stampa A3 con gli stessi filtri e biomarcatori della mappa a schermo.
     exportMapPdfBtn?.addEventListener("click", () => {
         if (!_mapModel) return;
         try {
@@ -4623,7 +4635,7 @@ document.addEventListener("DOMContentLoaded", () => {
                 colors:getHarmoniousColor
             });
             const info = doc.mapPrintInfo, status = document.getElementById("mapPrintStatus");
-            if (status) status.textContent = `A3 ${info.orientation === "portrait" ? "verticale" : "orizzontale"}, una pagina. Nomi: ${info.title_pt.toFixed(1)} pt${info.subtitle_pt ? `; descrizioni: ${info.subtitle_pt.toFixed(1)} pt` : ""}.${info.subtitle_pt && info.subtitle_pt < 6 ? " Le descrizioni sono molto piccole: restringi i filtri per aumentarle." : ""}`;
+            if (status) status.textContent = `A3 orizzontale · ${info.pages === 1 ? "una pagina" : "due pagine"} · Nomi ${info.title_pt.toFixed(1)} pt${info.subtitle_pt ? ` · Descrizioni ${info.subtitle_pt.toFixed(1)} pt` : ""}.`;
             doc.save(`mappa_studi_${_mapModel.area.replace(/\s+/g,'_').toLowerCase()}.pdf`);
         } catch (error) {console.error("Errore esportazione PDF:",error);alert(error.message);}
     });

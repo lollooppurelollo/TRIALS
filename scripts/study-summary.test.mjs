@@ -12,9 +12,9 @@ test('la sintesi è facoltativa, mantiene testo libero e si può cancellare espl
  for(const map_summary of [null,'','   '])assert.deepEqual(normalizeMapSummary({map_summary}),{map_summary:null});
  for(const map_summary of [[],{},42])assert.throws(()=>normalizeMapSummary({map_summary}));
 });
-test('la mappa preferisce la sintesi clinica e conserva il sottotitolo completo come ripiego',()=>{
- const M=globalThis.TrialsStudyMap;assert.equal(M.descriptionFor({map_summary:'  Sintesi clinica ',subtitle:'Titolo completo'}),'Sintesi clinica');
- assert.equal(M.descriptionFor({map_summary:null,subtitle:'Titolo completo'}),'Titolo completo');assert.equal(M.descriptionFor({}),'');
+test('la mappa usa la sintesi clinica solo se la descrizione dello studio è assente',()=>{
+ const M=globalThis.TrialsStudyMap;assert.equal(M.descriptionFor({map_summary:'Sintesi clinica',subtitle:'  Descrizione completa '}),'Descrizione completa');
+ assert.equal(M.descriptionFor({map_summary:' Sintesi clinica ',subtitle:''}),'Sintesi clinica');assert.equal(M.descriptionFor({}),'');
  assert.match(SEARCH_SQL,/map_summary/);assert.match(DETAILS_SQL,/s\.map_summary/);assert.doesNotMatch(SEARCH_SQL,/protocol_pdf|extra_files/);
 });
 test('PATCH della sola sintesi modifica e restituisce soltanto quel campo, senza file o criteri',async()=>{

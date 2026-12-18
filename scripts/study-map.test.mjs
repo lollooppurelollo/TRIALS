@@ -34,6 +34,7 @@ test('il conteggio non duplica uno studio presente in più sottotipi e conserva 
 class Pdf {
  constructor({orientation,format}){assert.equal(format,'a3');this.width=orientation==='portrait'?841.89:1190.55;this.height=orientation==='portrait'?1190.55:841.89;this.internal={pageSize:{getWidth:()=>this.width,getHeight:()=>this.height}};this.rects=[];this.texts=[];this.pages=1;}
  setFont(){} setFontSize(n){this.size=n;} setTextColor(){} setDrawColor(){} setFillColor(){} setLineWidth(){} setLineDashPattern(){} setProperties(){}
+ getTextWidth(text){return String(text).length*this.size*0.52;}
  splitTextToSize(text,width){const chars=Math.max(1,Math.floor(width/(this.size*0.52)));return String(text).match(new RegExp('.{1,'+chars+'}','g'))||[''];}
  text(text,x,y){assert.ok(y>=0&&y<this.height);this.texts.push(String(text));}
  roundedRect(x,y,w,h){assert.ok(x>=0&&y>=0&&x+w<=this.width&&y+h<=this.height);this.rects.push({x,y,w,h});}
@@ -54,9 +55,48 @@ test('molti studi e testi lunghi riducono il carattere senza sovrapporre né ome
 });
 
 
-test('la stampa clinica è orizzontale, affianca i sottotipi e include le sintesi per intero',()=>{
+test('la stampa clinica affianca i sottotipi e usa la descrizione completa prima del riepilogo',()=>{
  const study={id:70,title:'Studio esempio',map_summary:'Popolazione e trattamento clinico',subtitle:'Sottotitolo completo conservato',study_type:M.TYPES[0],eligibility_profiles:[{clinical_area:'Mammella',specific_clinical_areas:[],treatment_settings:['Metastatico','Adiuvante','Neo-adiuvante']}]};
  const model=M.createModel([study],{...options,specifics:['HER2 positive','Luminali','TNBC'],settings:['Metastatico','Adiuvante','Neo-adiuvante']},E),doc=M.createPdf(model,{jsPDF:Pdf});
  assert.ok(doc.width>doc.height);assert.equal(doc.mapPrintInfo.panel_columns,3);assert.equal(doc.mapPrintInfo.pages,1);
- assert.equal(doc.texts.filter(t=>t===study.map_summary).length,3);assert.equal(doc.texts.includes(study.subtitle),false);
+ assert.equal(doc.texts.filter(t=>t===study.subtitle).length,3);assert.equal(doc.texts.includes(study.map_summary),false);
+ assert.equal(M.descriptionFor({...study,subtitle:' '}),study.map_summary);
+});
+
+test('una mappa densa usa due pagine senza dividere sottotipi o troncare descrizioni',()=>{
+ class PagedPdf extends Pdf {
+  constructor(options){super(options);this.pageTexts=[[]];}
+  addPage(){this.pages++;this.pageTexts.push([]);}
+  text(value,x,y){super.text(value,x,y);this.pageTexts.at(-1).push(String(value));}
+ }
+ const subtypes=['HER2 positive','Luminali','TNBC'];
+ const dense=subtypes.flatMap((subtype,band)=>Array.from({length:24},(_,index)=>({
+  id:`${band}-${index}`,title:`Studio${band}x${index}`,
+  subtitle:`Descrizione integrale con popolazione, intervento, comparatore ed esito del protocollo Segnale${band}x${index}Fine`,
+  study_type:M.TYPES[2], eligibility_profiles:[group(subtype,['Metastatico'])]
+ })));
+ const model=M.createModel(dense,{...options,specifics:subtypes,settings:E.settingsForAreas('Mammella')},E);
+ const doc=M.createPdf(model,{jsPDF:PagedPdf,stackBands:true});
+ assert.equal(doc.pages,2);
+ for(const [band,subtype] of subtypes.entries()){
+  const pages=doc.pageTexts.filter(text=>text.includes(subtype));
+  assert.equal(pages.length,1);
+  const text=pages[0].join('');
+  for(let index=0;index<24;index++)assert.ok(text.includes(`Segnale${band}x${index}Fine`));
+ }
+});
+
+test('i biomarcatori sono associati alla coorte e ai setting pertinenti',()=>{
+ const study={id:80,title:'Studio con coorti',study_type:M.TYPES[2],eligibility_profiles:[
+  {...group('TNBC',['Neo-adiuvante']),biomarker_tags:['PALB2']},
+  {...group('Luminali',['Metastatico']),biomarker_tags:['ESR1mut']}
+ ]};
+ const model=M.createAreaModel([study],{area:'Mammella',types:M.TYPES},E);
+ assert.deepEqual(model.bands.find(band=>band.specific==='TNBC').segments[0].biomarkers,['PALB2']);
+ assert.deepEqual(model.bands.find(band=>band.specific==='Luminali').segments[0].biomarkers,['ESR1mut']);
+ const pdf=M.createPdf(model,{jsPDF:Pdf});
+ assert.ok(pdf.texts.includes('PALB2')&&pdf.texts.includes('ESR1mut'));
+ const legacy={...study,id:81,eligibility_profiles:[group('TNBC',['Adiuvante'])],further_specifics:{ADK:true,EGFR:true,PDL1:{op:'range',min:0,max:10},KRAS:false}};
+ const result=M.createModel([legacy],options,E);
+ assert.deepEqual(result.bands[0].segments[0].biomarkers,['EGFR','PDL1 ≥ 0 / ≤ 10']);
 });
