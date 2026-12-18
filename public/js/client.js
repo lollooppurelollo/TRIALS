@@ -620,6 +620,34 @@ document.addEventListener("DOMContentLoaded", () => {
     const studyImportBtn = document.getElementById("studyImportBtn");
     const studyImportClearBtn = document.getElementById("studyImportClearBtn");
     const studyImportMsg = document.getElementById("studyImportMsg");
+    const studyEntryActions = document.getElementById("studyEntryActions");
+    const toggleStudyForm = document.getElementById("toggleStudyForm");
+    const studyFormPanel = document.getElementById("studyFormPanel");
+    const studyEntryPanels = [
+        {button:toggleStudyForm, panel:studyFormPanel},
+        {button:document.getElementById("toggleStudyImport"), panel:document.getElementById("studyImportPanel")},
+    ].filter(({button,panel}) => button && panel);
+
+    function selectStudyEntryPanel(selected) {
+        for (const {button,panel} of studyEntryPanels) {
+            const expanded = panel === selected;
+            panel.hidden = !expanded;
+            button.setAttribute("aria-expanded", String(expanded));
+        }
+    }
+
+    for (const {button,panel} of studyEntryPanels) {
+        button.addEventListener("click", () => {
+            studyImportMsg?.classList.add("hidden");
+            selectStudyEntryPanel(panel.hidden ? panel : null);
+        });
+    }
+
+    function revealStudyForm() {
+        selectStudyEntryPanel(studyFormPanel);
+        studyEntryActions?.scrollIntoView({block:"start"});
+        studyTitleInput?.focus({preventScroll:true});
+    }
 
     // Filtri per la pagina Trial
     const filterClinicalAreaSelect =
@@ -2047,6 +2075,7 @@ document.addEventListener("DOMContentLoaded", () => {
                         true,
                     );
                 }
+                revealStudyForm();
             } catch (e) {
                 showStudyImportMsg(`❌ ${e.message}`, false);
             }
@@ -2095,6 +2124,7 @@ document.addEventListener("DOMContentLoaded", () => {
             }
 
             // Chiude il modale dettagli
+            window._openedFromMap = false;
             closeDetailModal();
 
             // Pre-compila il form
@@ -2120,9 +2150,8 @@ document.addEventListener("DOMContentLoaded", () => {
                 if (studyFormEl) studyFormEl.insertAdjacentElement("beforebegin", banner);
             }
 
-            // Scrolla al form
-            const formSection = document.querySelector(".bg-white.border.border-slate-200.p-8.rounded-2xl");
-            if (formSection) formSection.scrollIntoView({ behavior: "smooth", block: "start" });
+            studyImportMsg?.classList.add("hidden");
+            revealStudyForm();
         } catch (err) {
             console.error("enterFormEditMode error:", err);
             alert("Errore nel caricamento dei dati dello studio.");
@@ -2158,6 +2187,9 @@ document.addEventListener("DOMContentLoaded", () => {
             if (studyArmsCount) studyArmsCount.value = "1";
             if (armsList) armsList.innerHTML = "";
             if (studyArmsContainer) studyArmsContainer.classList.add("hidden");
+            studyImportMsg?.classList.add("hidden");
+            selectStudyEntryPanel(null);
+            toggleStudyForm?.focus();
         });
     }
 
@@ -2366,6 +2398,8 @@ document.addEventListener("DOMContentLoaded", () => {
                 window._importedTotalWeeks = null;
                 window._importedCycleWeeks = null;
 
+                selectStudyEntryPanel(null);
+                toggleStudyForm?.focus();
                 fetchAndRenderTrials();
             });
         });
