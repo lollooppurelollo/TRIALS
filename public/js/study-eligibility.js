@@ -20,9 +20,19 @@
   const values=scopedProfiles(study,area,specific).flatMap(p=>(p.treatment_settings||[]).filter(s=>settingsForAreas(p.clinical_area).includes(s)));
   return SETTINGS.filter(s=>values.includes(s));
  }
+ function treatmentLineBounds(study,profile) {
+  return {
+   min: has(profile,'min_treatment_line') ? profile.min_treatment_line : study.min_treatment_line,
+   max: has(profile,'max_treatment_line') ? profile.max_treatment_line : study.max_treatment_line
+  };
+ }
  function matchesScope(study,{area='',specific='',setting='',line=null}={}) {
-  return scopedProfiles(study,area,specific).some(p=>(!setting||settingsForAreas(p.clinical_area).includes(setting)&&(p.treatment_settings||[]).includes(setting))&&
-   (setting!=='Metastatico'||line==null||(line>=(has(p,'min_treatment_line')?(p.min_treatment_line??0):(study.min_treatment_line??0))&&line<=(has(p,'max_treatment_line')?(p.max_treatment_line??Infinity):(study.max_treatment_line??Infinity)))));
+  return scopedProfiles(study,area,specific).some(profile=>{
+   if(setting&&(!settingsForAreas(profile.clinical_area).includes(setting)||!(profile.treatment_settings||[]).includes(setting)))return false;
+   if(setting!=='Metastatico'||line==null)return true;
+   const {min,max}=treatmentLineBounds(study,profile);
+   return line>=(min??0)&&line<=(max??Infinity);
+  });
  }
  function normalizeProfiles(input,existing={}) {
   if(!has(input,'eligibility_profiles')) {
@@ -41,6 +51,8 @@
    if(!Array.isArray(p.treatment_settings)||p.treatment_settings.some(s=>!SETTINGS.includes(s)))throw Error('Setting del gruppo non validi.');
    const result={clinical_area:p.clinical_area,specific_clinical_areas:unique(p.specific_clinical_areas.map(s=>s.trim())),treatment_settings:settingsForAreas(p.clinical_area).filter(s=>p.treatment_settings.includes(s))};
    if(p.label)result.label=String(p.label).trim();
+   for(const key of ['biomarker_summary','line_summary'])if(typeof p[key]==='string'&&p[key].trim())result[key]=p[key].trim();
+   if(Array.isArray(p.biomarker_tags))result.biomarker_tags=unique(p.biomarker_tags.filter(tag=>typeof tag==='string').map(tag=>tag.trim()).filter(Boolean));
    for(const key of ['min_treatment_line','max_treatment_line'])if(has(p,key)){
     if(p[key]!==null&&(!Number.isInteger(p[key])||p[key]<0))throw Error('Linea di trattamento del gruppo non valida.');
     result[key]=p[key];
@@ -70,5 +82,5 @@
   }
   return {segments,lanes:Math.max(1,lanes.length)};
  }
- root.TrialsEligibility=Object.freeze({SETTINGS,AREAS,settingsForAreas,profiles,settings,scopedProfiles,matchesScope,normalizeProfiles,mapSegments});
+ root.TrialsEligibility=Object.freeze({SETTINGS,AREAS,settingsForAreas,profiles,settings,scopedProfiles,treatmentLineBounds,matchesScope,normalizeProfiles,mapSegments});
 })(globalThis);

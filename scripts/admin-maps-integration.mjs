@@ -37,12 +37,14 @@ try{
  assert.equal((await state()).preset_maps.length,18);
 
  await insertStudy('Interventistico chiuso senza setting','arruolamento_terminato',TYPES[1],null,'Luminali');
+ await insertStudy('Interventistico aperto senza setting','attivo',TYPES[1],null,'Luminali');
  const {rows}=await db.query('SELECT * FROM studies ORDER BY id');
  const model=globalThis.TrialsStudyMap.createAreaModel(rows,{area:'Mammella',types:TYPES},globalThis.TrialsEligibility);
  assert.equal(model.count,3);
  const missing=model.bands.find(band=>band.specific==='Luminali').segments[0];
  assert.equal(model.settings[missing.start],'Non specificato');
- assert.equal(missing.study.status,'arruolamento_terminato');
+ assert.equal(missing.study.title,'Interventistico aperto senza setting');
+ assert.ok(!model.bands.flatMap(band=>band.segments).some(segment=>segment.study.status==='arruolamento_terminato'));
 
  const refreshed=await request('/maps/presets/refresh','POST');
  assert.equal(refreshed.status,200);
@@ -77,6 +79,14 @@ try{
  assert.equal(refreshedAfterSend.find(map=>map.key===presetKeys[1]).print_info.studies,3);
  assert.equal((await db.query('SELECT count(*)::int AS n FROM trials_preset_map_documents')).rows[0].n,18);
  assert.equal((await db.query('SELECT count(*)::int AS n FROM trials_mail_job_maps')).rows[0].n,0);
+
+ await db.query("UPDATE trials_preset_map_documents SET print_info='{}' WHERE map_key=$1",[presetKeys[0]]);
+ assert.equal((await state()).preset_maps.find(map=>map.key===presetKeys[0]).print_info,undefined);
+ assert.equal((await request('/maps/presets/mammella-tutti.pdf')).status,200);
+ assert.equal((await state()).preset_maps.find(map=>map.key===presetKeys[0]).print_info.studies,4);
+ await db.query("UPDATE studies SET status='arruolamento_terminato' WHERE title=$1",['Interventistico aperto senza setting']);
+ assert.equal((await request('/maps/presets/mammella-tutti.pdf')).status,200);
+ assert.equal((await state()).preset_maps.find(map=>map.key===presetKeys[0]).print_info.studies,3);
 
  const scheduleId=randomUUID();
  const schedule={...message,map_keys:selection,name:'Programmazione di prova',recurrence:{kind:'weekly',weekday:1,time:'09:00'},enabled:true,only_changed:true};
@@ -127,6 +137,15 @@ try{
  await processJob(db,resume,runtime);
  assert.equal(sent.length,beforeResume+1);
  assert.equal(sent.at(-1).subject,'Mappe di prova (2/2)');
+
+ const retired={id:randomUUID(),data:job.data};
+ await db.query('INSERT INTO trials_mail_jobs(id,data) VALUES ($1,$2)',[retired.id,retired.data]);
+ const fresh=await prepareJobMaps(db,retired);
+ await db.query("UPDATE trials_mail_job_maps SET content_hash='old' WHERE job_id=$1",[retired.id]);
+ assert.equal((await prepareJobMaps(db,retired)).contentHash,fresh.contentHash);
+ await db.query("UPDATE trials_mail_job_maps SET content_hash='old' WHERE job_id=$1",[retired.id]);
+ await db.query("INSERT INTO trials_mail_deliveries(job_id,email,sent_parts,total_parts) VALUES ($1,'uno@example.org',1,2)",[retired.id]);
+ await assert.rejects(prepareJobMaps(db,retired),{code:'MAP_SNAPSHOT_RETIRED'});
  console.log('Verificati 18 PDF, sovrascrittura, invii manuali e programmati, divisione 10+8 e ripresa dalla seconda email. Nessun invio reale.');
 }finally{
  worker?.stop();

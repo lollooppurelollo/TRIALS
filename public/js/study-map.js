@@ -1,7 +1,11 @@
 (function(root) {
     'use strict';
     const TYPES = Object.freeze(['Osservazionale', 'Interventistico senza farmaco', 'Interventistico con farmaco']);
+    const TYPE_CODES = Object.freeze(['Oss.', 'Int. -F', 'Int. +F']);
+    const TYPE_KEY = TYPES.map((type, i) => `${TYPE_CODES[i]} ${type}`).join(' · ');
+    const LABEL_COLORS = Object.freeze({type:['#e0f2fe','#0c4a6e'], marker:['#f3e8ff','#581c87'], line:['#ecfdf5','#065f46']});
     const MARKER_ID = /^(?:ESR1|PIK3CA|AKT1?|PTEN|BRCA[12]?|PALB2|HER2|ERBB2|MSI|dMMR|pMMR|NTRK[123]?|PD-?L1|EGFR|ALK|KRAS|NRAS|RAS|ROS1|BRAF|RET|MET|FGFR[1-4]?[bB]?|CLDN18|EBV|IDH[12]|ATM|HBV|HCV|HPV|AFP|TP53|p53|POLE|HRD|TMB|BAP1|CDKN2A|MTAP|AR|ER|PR)(?=$|[ ._:/-]|mut|low|over|high)/i;
+    const isClosed = study => String(study.status || '').trim().toLowerCase() === 'arruolamento_terminato';
 
     function markerLabels(study, profiles, eligibility) {
         const allProfiles = eligibility.profiles(study);
@@ -27,10 +31,44 @@
             return [];
         });
     }
+    function metastaticLine(study, profiles, visibleSettings, eligibility) {
+        if (!visibleSettings.includes('Metastatico')) return null;
+        const metastaticProfiles = profiles.filter(profile => profile.treatment_settings?.includes('Metastatico'));
+        const byProfile = metastaticProfiles.map(profile => {
+            const {min, max} = eligibility.treatmentLineBounds(study, profile);
+            let range = '';
+            if (min != null && max != null) range = min === max ? `${min}ª` : `${min}ª–${max}ª`;
+            else if (min != null) range = `≥${min}ª`;
+            else if (max != null) range = `≤${max}ª`;
+            const summary = typeof profile.line_summary === 'string' ? profile.line_summary.trim() : '';
+            const text = range ? `${range} L${visibleSettings.length > 1 ? ' met.' : ''}` : (summary && visibleSettings.length > 1 ? `Met. ${summary}` : summary);
+            return {text, summary: summary || range};
+        });
+        const labels = [...new Set(byProfile.map(({text}) => text).filter(Boolean))];
+        if (!labels.length) return null;
+        const partial = byProfile.some(({text}) => !text);
+        return {text: labels.join(' / ') + (partial ? ' (coorte)' : ''), title: `Linee nel setting metastatico · ${[...new Set(byProfile.map(({summary}) => summary).filter(Boolean))].join(' / ')}${partial ? ' · Specificato per alcune coorti' : ''}`};
+    }
+
+    function annotateSegment(segment, profiles, visibleSettings, eligibility) {
+        const {study} = segment;
+        return {...segment, biomarkers: markerLabels(study, profiles, eligibility), line: metastaticLine(study, profiles, visibleSettings, eligibility)};
+    }
+
+    function cardLabels(segment) {
+        const {study, biomarkers = [], line} = segment;
+        const code = TYPE_CODES[TYPES.indexOf(study.study_type)];
+        const labels = [];
+        if (code) labels.push({kind:'type', text:code, title:study.study_type});
+        labels.push(...biomarkers.map(text => ({kind:'marker', text, title:text})));
+        if (line) labels.push({kind:'line', ...line});
+        return labels.map(label => ({...label, fill:LABEL_COLORS[label.kind][0], ink:LABEL_COLORS[label.kind][1]}));
+    }
+
     function createModel(studies, {area, specifics, settings, types}, eligibility) {
         const allTypes = TYPES.every(type => types.includes(type));
         const filtered = studies.filter(study =>
-            String(study.status || '').toLowerCase() !== 'arruolamento_terminato' &&
+            !isClosed(study) &&
             types.length > 0 && (allTypes || types.includes(study.study_type)) &&
             specifics.some(specific => settings.some(setting => eligibility.matchesScope(study, {area, specific, setting})))
         );
@@ -40,7 +78,7 @@
                 const visibleSettings = settings.slice(segment.start, segment.end);
                 const profiles = eligibility.scopedProfiles(segment.study, area, specific)
                     .filter(profile => profile.treatment_settings?.some(setting => visibleSettings.includes(setting)));
-                return {...segment, biomarkers: markerLabels(segment.study, profiles, eligibility)};
+                return annotateSegment(segment, profiles, visibleSettings, eligibility);
             })};
         });
         return {area, settings, types, count: filtered.length, bands};
@@ -55,7 +93,7 @@
         let count = 0;
         let hasUnspecifiedSetting = false;
         for (const study of studies) {
-            if (!allTypes && !types.includes(study.study_type)) continue;
+            if (isClosed(study) || (!allTypes && !types.includes(study.study_type))) continue;
             const profiles = eligibility.scopedProfiles(study, area);
             if (!profiles.length) continue;
             count++;
@@ -93,12 +131,29 @@
                     return segments.map(segment => {
                         const visibleSettings = settings.slice(segment.start, segment.end);
                         const scoped = profiles.filter(group => group.settings.some(setting => visibleSettings.includes(setting))).map(group => group.profile);
-                        return {...segment, biomarkers: markerLabels(study, scoped, eligibility)};
+                        return annotateSegment(segment, scoped, visibleSettings, eligibility);
                     });
                 })
             }));
         if (!bands.length) bands.push({specific: 'Tutti i sottotipi', segments: []});
-        return {area, settings, types, count, bands, showClosedStatus: true};
+        return {area, settings, types, count, bands};
+    }
+
+    function packCards(cards, lanes, gap) {
+        const occupied = lanes.map(count => Array.from({length:count}, () => []));
+        const ordered = [...cards].sort((a,b) => (b.end - b.start) - (a.end - a.start) || b.h - a.h);
+        return ordered.map(card => {
+            const candidates = card.laneCount > 1 ? occupied[card.start].map(lane => [lane]) : [occupied.slice(card.start, card.end).flat()];
+            const slots = candidates.map((candidate,lane) => {
+                const rows = candidate.flat();
+                const starts = [0, ...rows.map(row => row.end + gap)].sort((a,b) => a - b);
+                const offset = starts.find(start => rows.every(row => start + card.h + gap <= row.start || start >= row.end + gap));
+                return {candidate,lane,offset};
+            });
+            const {candidate,lane,offset} = slots.reduce((best,slot) => slot.offset < best.offset ? slot : best);
+            for (const rows of candidate) rows.push({start:offset, end:offset + card.h});
+            return {...card, lane, offset};
+        });
     }
 
     function createPdf(model, {jsPDF, titleSize = 14, subtitleSize = 11, showSubtitles = true, stackBands = false, colors = () => ({border:'#64748b'})}) {
@@ -113,7 +168,7 @@
             return '#' + [0,8,4].map(n => {const k = (n + hue / 30) % 12; return Math.round(255 * (lightness - a * Math.max(-1, Math.min(k - 3, 9 - k, 1)))).toString(16).padStart(2,'0');}).join('');
         };
         const doc = new jsPDF({orientation:'landscape', unit:'pt', format:'a3'});
-        const margin = 20, panelGap = 12;
+        const margin = 20, panelGap = 10;
         const width = doc.internal.pageSize.getWidth(), height = doc.internal.pageSize.getHeight();
         const available = width - 2 * margin;
         const baseTitle = Math.max(9, Math.min(18, Number(titleSize) * 0.75));
@@ -126,9 +181,11 @@
             doc.setFontSize(size);
             return doc.splitTextToSize(clean(text), Math.max(1, w));
         }
-        const filterLines = wrap(typeLabel + ' | ' + model.count + ' studi | Bordo tratteggiato: in attivazione', 8, available, 'normal');
+        const filterLines = wrap(typeLabel + ' | ' + model.count + ' studi | Bordo tratteggiato: in attivazione | ' + TYPE_KEY, 8, available, 'normal');
         const top = margin + 18 + filterLines.length * 10 + 7;
-        const hasDescriptions = showSubtitles && model.bands.some(band => band.segments.some(segment => descriptionFor(segment.study)));
+        const nonemptyBands = model.bands.filter(band => band.segments.length);
+        const modelBands = nonemptyBands.length ? nonemptyBands : [{specific:'Tutti i sottotipi', segments:[]}];
+        const hasDescriptions = showSubtitles && nonemptyBands.some(band => band.segments.some(segment => descriptionFor(segment.study)));
         const cardLoad = ({study}) => 48 + String(study.title || '').length + (showSubtitles ? descriptionFor(study).length : 0);
 
         function distributeWidth(total, minima, demand) {
@@ -138,23 +195,23 @@
         }
 
         function shapeTitle(segment, w, titleFont) {
-            const closed = model.showClosedStatus && String(segment.study.status || '').toLowerCase() === 'arruolamento_terminato';
-            const title = wrap(segment.study.title + (closed ? ' (arr. terminato)' : ''), titleFont, w, 'bold');
+            const title = wrap(segment.study.title, titleFont, w, 'bold');
             let rows = title.length;
             const chips = [];
             const chipFont = titleFont * 0.85;
-            if (segment.biomarkers?.length) {
+            const labels = cardLabels(segment);
+            if (labels.length) {
                 let offset = doc.getTextWidth(title.at(-1)) + 3;
                 const padding = Math.min(3, titleFont * 0.25);
-                for (const label of segment.biomarkers) {
-                    const lines = wrap(label, chipFont, w - 2 * padding, 'bold');
+                for (const label of labels) {
+                    const lines = wrap(label.text, chipFont, w - 2 * padding, 'bold');
                     for (const line of lines) {
                         const chipWidth = doc.getTextWidth(line) + 2 * padding;
                         if (offset + chipWidth > w) {
                             rows++;
                             offset = 0;
                         }
-                        chips.push({line, row: rows - 1, offset, width: chipWidth, padding});
+                        chips.push({line, row: rows - 1, offset, width: chipWidth, padding, fill:label.fill, ink:label.ink});
                         offset += chipWidth + 3;
                     }
                 }
@@ -163,7 +220,7 @@
         }
 
         function plan(pageBands, panelColumns, scale, weighted) {
-            const gap = 2.5 * scale, padding = 2.4 * scale;
+            const gap = 2.2 * scale, padding = 2.3 * scale;
             const panelSpace = available - panelGap * (panelColumns - 1);
             const panelWidths = Array(panelColumns).fill(panelSpace / panelColumns);
             if (weighted && panelColumns > 1) {
@@ -187,7 +244,7 @@
                     const x = panelOffsets[panel], panelWidth = panelWidths[panel];
                     const specificLines = wrap(band.specific || 'Tutti i sottotipi', 10, panelWidth, 'bold');
                     const headingY = y + specificLines.length * 12 + 2;
-                    const cardsTop = headingY + 20;
+                    const cardsTop = headingY + 18;
                     const usableWidth = panelWidth - gap * (model.settings.length - 1);
                     let widths = model.settings.map(() => usableWidth / Math.max(1,model.settings.length));
                     if (stackBands && band.segments.length && widths.length > 1) {
@@ -197,14 +254,13 @@
                             for (let col = segment.start; col < segment.end; col++) demand[col] += cardLoad(segment) / span;
                         }
                         doc.setFont('helvetica','bold');doc.setFontSize(8);
-                        const minima = model.settings.map(label=>Math.max(usableWidth / widths.length * 0.4, doc.getTextWidth(clean(label)) + 8));
+                        const minima = model.settings.map((label,i)=>Math.max(demand[i] ? usableWidth / widths.length * 0.4 : 0, doc.getTextWidth(clean(label)) + 8));
                         widths = distributeWidth(usableWidth,minima,weighted ? demand : demand.map(Math.sqrt));
                     }
                     const offsets = [0];
                     widths.forEach(value=>offsets.push(offsets.at(-1)+value+gap));
                     const lanes = widths.map((width,i) => weighted && width >= 320 && band.segments.filter(segment => segment.start === i && segment.end === i + 1).length >= 10 ? 2 : 1);
-                    const occupied = lanes.map(count => Array.from({length:count}, () => []));
-                    const cards = band.segments.map(segment => {
+                    const measured = band.segments.map(segment => {
                         const {start,end} = segment;
                         const laneCount = end === start + 1 ? lanes[start] : 1;
                         const w = (offsets[end] - offsets[start]) / laneCount - gap;
@@ -213,27 +269,19 @@
                         const subtitle = showSubtitles && description ? wrap(description, subFont, (w - 2 * padding) / descriptionWidthScale, 'normal') : [];
                         const h = 2 * padding + heading.rows * lineHeight + (subtitle.length ? descriptionGap + subtitle.length * subFont * descriptionLeading : 0);
                         return {...segment, w, h, heading, subtitle, laneCount};
-                    }).sort((a,b) => (b.end - b.start) - (a.end - a.start) || b.h - a.h);
+                    });
+                    const cards = packCards(measured, lanes, gap);
                     let bottom = cardsTop + (cards.length ? 0 : 15);
                     for (const card of cards) {
-                        const candidates = card.laneCount > 1 ? occupied[card.start].map(lane => [lane]) : [occupied.slice(card.start, card.end).flat()];
-                        const slots = candidates.map((candidate,lane) => {
-                            const rows = candidate.flat();
-                            const starts = [0, ...rows.map(row => row.end + gap)].sort((a,b) => a - b);
-                            const offset = starts.find(start => rows.every(row => start + card.h + gap <= row.start || start >= row.end + gap));
-                            return {candidate,lane,offset};
-                        });
-                        const {candidate,lane,offset} = slots.reduce((best,slot) => slot.offset < best.offset ? slot : best);
-                        for (const rows of candidate) rows.push({start:offset, end:offset + card.h});
-                        card.x = offsets[card.start] + lane * (card.w + gap);
-                        card.y = cardsTop + offset;
+                        card.x = offsets[card.start] + card.lane * (card.w + gap);
+                        card.y = cardsTop + card.offset;
                         bottom = Math.max(bottom, card.y + card.h + gap);
                     }
                     bands.push({...band, x, y, widths, offsets, specificLines, headingY, cards});
                     batchHeight = Math.max(batchHeight, bottom - y);
-                    if (stackBands) columnBottoms[panel] = bottom + 8;
+                    if (stackBands) columnBottoms[panel] = bottom + 6;
                 }
-                batchY += batchHeight + 8;
+                batchY += batchHeight + 6;
             }
             const bottom = stackBands ? Math.max(...columnBottoms) : batchY;
             return {panelColumns, titleFont, subFont, lineHeight, descriptionGap, bands, padding, bottom, scale};
@@ -262,23 +310,23 @@
         }
 
         const readableScale = hasDescriptions ? Math.min(1, 7.5 / baseSubtitle) : Math.min(1, 10 / baseTitle);
-        let single = fit(model.bands);
-        if (stackBands && model.bands.length > 2 && (!single || single.scale < readableScale)) {
-            const byLoad = model.bands.map(band => ({band, load:band.segments.reduce((sum,segment) => sum + cardLoad(segment),0)}))
+        let single = fit(modelBands);
+        if (stackBands && modelBands.length > 2 && (!single || single.scale < readableScale)) {
+            const byLoad = modelBands.map(band => ({band, load:band.segments.reduce((sum,segment) => sum + cardLoad(segment),0)}))
                 .sort((a,b) => b.load - a.load).map(({band}) => band);
             const balanced = fit([byLoad[0], byLoad.at(-1), ...byLoad.slice(1,-1)]);
             if (balanced && (!single || balanced.scale > single.scale)) single = balanced;
         }
         let pages = single ? [single] : [];
-        if ((!single || single.scale < readableScale) && model.bands.length > 1) {
+        if ((!single || single.scale < readableScale) && modelBands.length > 1) {
             let bestScale = single?.scale ?? 0;
             const partitions = [];
-            for (let split = 1; split < model.bands.length; split++) {
-                partitions.push([model.bands.slice(0, split), model.bands.slice(split)]);
+            for (let split = 1; split < modelBands.length; split++) {
+                partitions.push([modelBands.slice(0, split), modelBands.slice(split)]);
             }
-            if (model.bands.length > 2) {
-                const largest = [...model.bands].sort((a,b)=>b.segments.length-a.segments.length)[0];
-                partitions.push([[largest],model.bands.filter(band=>band!==largest)]);
+            if (modelBands.length > 2) {
+                const largest = [...modelBands].sort((a,b)=>b.segments.length-a.segments.length)[0];
+                partitions.push([[largest],modelBands.filter(band=>band!==largest)]);
             }
             for (const [leftBands,rightBands] of partitions) {
                 const left = fit(leftBands), right = fit(rightBands);
@@ -325,8 +373,8 @@
                         for (const chip of card.heading.chips) {
                             const chipX = x + padding + chip.offset;
                             const chipY = textTop + chip.row * lineHeight;
-                            doc.setFillColor('#f3e8ff');doc.roundedRect(chipX, chipY, chip.width, titleFont * 1.02, 1, 1, 'F');
-                            doc.setTextColor('#581c87');doc.text(chip.line, chipX + chip.padding, chipY + titleFont * 0.79);
+                            doc.setFillColor(chip.fill);doc.roundedRect(chipX, chipY, chip.width, titleFont * 1.02, 1, 1, 'F');
+                            doc.setTextColor(chip.ink);doc.text(chip.line, chipX + chip.padding, chipY + titleFont * 0.79);
                         }
                     }
                     if (card.subtitle.length) {
@@ -348,5 +396,5 @@
         doc.mapPrintInfo = {orientation:'landscape', title_pt:Math.min(...pages.map(page=>page.titleFont)), subtitle_pt:showSubtitles?Math.min(...pages.map(page=>page.subFont)):null, cards:model.bands.reduce((n,band)=>n+band.segments.length,0), pages:pages.length, format:'a3', panel_columns:pages[0].panelColumns};
         return doc;
     }
-    root.TrialsStudyMap = Object.freeze({TYPES, createModel, createAreaModel, descriptionFor, createPdf});
+    root.TrialsStudyMap = Object.freeze({TYPES, TYPE_KEY, createModel, createAreaModel, descriptionFor, cardLabels, packCards, createPdf});
 })(globalThis);

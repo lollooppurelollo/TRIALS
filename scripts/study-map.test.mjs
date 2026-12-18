@@ -37,7 +37,7 @@ class Pdf {
  getTextWidth(text){return String(text).length*this.size*0.52;}
  splitTextToSize(text,width){const chars=Math.max(1,Math.floor(width/(this.size*0.52)));return String(text).match(new RegExp('.{1,'+chars+'}','g'))||[''];}
  text(text,x,y){assert.ok(y>=0&&y<this.height);this.texts.push(String(text));}
- roundedRect(x,y,w,h){assert.ok(x>=0&&y>=0&&x+w<=this.width&&y+h<=this.height);this.rects.push({x,y,w,h});}
+ roundedRect(x,y,w,h,_rx,_ry,style){assert.ok(x>=0&&y>=0&&x+w<=this.width&&y+h<=this.height);this.rects.push({x,y,w,h,style});}
  addPage(){throw Error('La mappa deve restare su una pagina');}
 }
 test('il PDF A3 mantiene tutti gli studi su una pagina, con testo e riquadri entro i margini',()=>{
@@ -49,7 +49,7 @@ test('molti studi e testi lunghi riducono il carattere senza sovrapporre né ome
  const many=Array.from({length:120},(_,i)=>({...studies[i%3],id:100+i,title:'Studio '+i,subtitle:'Descrizione dello studio con requisiti e trattamento. '.repeat(2)}));
  const model=M.createModel(many,options,E),doc=M.createPdf(model,{jsPDF:Pdf,showSubtitles:true,colors:()=>({border:'hsl(160, 75%, 50%)'})});
  assert.equal(doc.mapPrintInfo.cards,model.bands[0].segments.length);assert.equal(doc.pages,1);
- const boxes=doc.rects.filter(r=>r.h!==16);
+ const boxes=doc.rects.filter(rect=>rect.style==='FD');
  for(let i=0;i<boxes.length;i++)for(let j=i+1;j<boxes.length;j++){const a=boxes[i],b=boxes[j];assert.ok(a.x+a.w<=b.x||b.x+b.w<=a.x||a.y+a.h<=b.y||b.y+b.h<=a.y);}
  for(const study of many)assert.ok(doc.texts.join(' ').includes(study.title));
 });
@@ -99,4 +99,50 @@ test('i biomarcatori sono associati alla coorte e ai setting pertinenti',()=>{
  const legacy={...study,id:81,eligibility_profiles:[group('TNBC',['Adiuvante'])],further_specifics:{ADK:true,EGFR:true,PDL1:{op:'range',min:0,max:10},KRAS:false}};
  const result=M.createModel([legacy],options,E);
  assert.deepEqual(result.bands[0].segments[0].biomarkers,['EGFR','PDL1 ≥ 0 / ≤ 10']);
+});
+
+test('etichette compatte nel modello web e nel PDF con linee limitate alle coorti metastatiche',()=>{
+ const lineStudy={id:81,title:'Linee distinte',study_type:M.TYPES[2],min_treatment_line:1,max_treatment_line:4,eligibility_profiles:[
+  {...group('TNBC',['Metastatico']),min_treatment_line:1,max_treatment_line:1,biomarker_tags:['ESR1mut']},
+  {...group('TNBC',['Metastatico']),min_treatment_line:3,max_treatment_line:4},
+  {...group('TNBC',['Adiuvante']),min_treatment_line:2,max_treatment_line:2},
+  {...group('Luminali',['Metastatico']),min_treatment_line:null,max_treatment_line:null}
+ ]};
+ const model=M.createModel([...studies,lineStudy],{...options,settings:['Metastatico']},E);
+ const metastatic=model.bands[0].segments.find(segment=>segment.study.id===81);
+ assert.deepEqual(M.cardLabels(metastatic).map(({kind,text})=>[kind,text]),[
+  ['type','Int. +F'],['marker','ESR1mut (coorte)'],['line','1ª L / 3ª–4ª L']
+ ]);
+ const pdf=M.createPdf(model,{jsPDF:Pdf});
+ assert.ok(pdf.texts.includes('Int. +F')&&pdf.texts.includes('ESR1mut (coorte)')&&pdf.texts.includes('1ª L / 3ª-4ª L'));
+ const adjuvant=M.createModel([lineStudy],{...options,settings:['Adiuvante']},E);
+ assert.equal(adjuvant.bands[0].segments[0].line,null);
+ const preset=M.createAreaModel([lineStudy],{area:'Mammella',types:M.TYPES},E);
+ assert.equal(preset.bands.find(band=>band.specific==='Luminali').segments[0].line,null);
+ assert.equal(preset.bands.find(band=>band.specific==='TNBC').segments[0].line.text,'1ª L met. / 3ª–4ª L met.');
+ const documented={...lineStudy, min_treatment_line:null, max_treatment_line:null, eligibility_profiles:[
+  {...group('TNBC',['Metastatico']),line_summary:'1–2 linee ET preg.'}
+ ]};
+ const saved=E.normalizeProfiles(documented);
+ const savedModel=M.createAreaModel([{...documented,...saved}],{area:'Mammella',types:M.TYPES},E);
+ assert.equal(savedModel.bands[0].segments[0].line.text,'1–2 linee ET preg.');
+ assert.equal(E.matchesScope({...documented,...saved},{setting:'Metastatico',line:4}),true);
+});
+
+test('mappa web e PDF automatico escludono gli studi chiusi anche con un biomarcatore',()=>{
+ const closed={...studies[4],further_specifics:{PALB2:true}};
+ assert.equal(M.createModel([closed],options,E).count,0);
+ const open={...studies[0],further_specifics:{ESR1mut:true}};
+ const preset=M.createAreaModel([closed,open],{area:'Mammella',types:M.TYPES},E);
+ assert.equal(preset.count,1);
+ const pdf=M.createPdf(preset,{jsPDF:Pdf});
+ assert.ok(pdf.texts.includes('ESR1mut'));
+ assert.ok(!pdf.texts.includes('PALB2')&&!pdf.texts.includes(closed.title));
+});
+
+test('i riquadri brevi avanzano nelle loro colonne senza ereditare l’altezza del vicino',()=>{
+ const cards=[{id:'comune',start:0,end:2,h:32},{id:'alto',start:0,end:1,h:140},
+  {id:'breve',start:1,end:2,h:26},{id:'successivo',start:1,end:2,h:25}];
+ const positions=M.packCards(cards,[1,1],6);
+ assert.deepEqual(positions.map(({id,offset})=>[id,offset]),[['comune',0],['alto',38],['breve',38],['successivo',70]]);
 });

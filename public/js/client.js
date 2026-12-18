@@ -4363,6 +4363,8 @@ document.addEventListener("DOMContentLoaded", () => {
     let _mapAllStudies = [];
     let _selectedMapSpecifics = [];
     let _mapModel = null;
+    let mapLayoutObserver;
+    let mapLayoutFrame;
     const mapShowSubtitles = document.getElementById("mapShowSubtitles");
     const checkedMapValues = container => [...(container?.querySelectorAll("input[data-map-value]:checked") || [])].map(input => input.value);
 
@@ -4527,6 +4529,8 @@ document.addEventListener("DOMContentLoaded", () => {
 
     function renderStudyMap() {
         if (!studyMapCanvasOuter) return;
+        mapLayoutObserver?.disconnect();
+        cancelAnimationFrame(mapLayoutFrame);
         studyMapCanvasOuter.innerHTML = "";
         const selectedArea = mapClinicalArea.value;
         const allowedSettings = getSettingsForAreas(selectedArea);
@@ -4541,12 +4545,13 @@ document.addEventListener("DOMContentLoaded", () => {
             exportMapPdfBtn.disabled = true;
             return;
         }
-        exportMapPdfBtn.disabled = false;
-        _mapModel = globalThis.TrialsStudyMap.createModel(_mapAllStudies, {area:selectedArea, specifics, settings, types}, eligibility);
-        const columnTemplate = `repeat(${settings.length},minmax(210px,1fr))`;
-        Object.assign(studyMapCanvasOuter.style, {display:"flex",flexDirection:"column",gap:"12px",padding:"12px",background:"#f8fafc",borderRadius:"16px",height:"auto",minWidth:`${settings.length * 218 + 24}px`});
+        const map = globalThis.TrialsStudyMap;
+        _mapModel = map.createModel(_mapAllStudies, {area:selectedArea, specifics, settings, types}, eligibility);
+        exportMapPdfBtn.disabled = !_mapModel.count;
+        const gap = 6;
+        Object.assign(studyMapCanvasOuter.style, {display:"flex",flexDirection:"column",gap:"8px",padding:"8px",background:"#f8fafc",borderRadius:"12px",height:"auto",minWidth:`${settings.length * 190 + 30}px`});
         const topBar = document.createElement("div");
-        topBar.style.cssText = "display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;padding:8px 0;";
+        topBar.style.cssText = "display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:4px 10px;";
         const title = document.createElement("h2");
         title.textContent = `Mappa studi — ${selectedArea} · ${_mapModel.count} studi`;
         title.style.cssText = "font-size:16px;font-weight:800;color:#134e4a;";
@@ -4554,48 +4559,83 @@ document.addEventListener("DOMContentLoaded", () => {
         legend.textContent = "Bordo continuo: attivo · tratteggiato: in attivazione. Clicca uno studio per i dettagli.";
         legend.style.cssText = "font-size:11px;color:#475569;";
         topBar.append(title, legend); studyMapCanvasOuter.append(topBar);
-        if (types.length < globalThis.TrialsStudyMap.TYPES.length) {
+        const typeKey = document.createElement("p");typeKey.textContent = map.TYPE_KEY;typeKey.style.cssText = "font-size:11px;color:#475569;";
+        studyMapCanvasOuter.append(typeKey);
+        if (types.length < map.TYPES.length) {
             const typeLabel = document.createElement("p");typeLabel.textContent = types.join(" · ");typeLabel.style.cssText = "font-size:12px;color:#475569;";studyMapCanvasOuter.append(typeLabel);
         }
-        for (const bandModel of _mapModel.bands) {
+        const bands = _mapModel.bands.filter(band => band.segments.length);
+        if (!bands.length) {
+            studyMapCanvasOuter.append("Nessuno studio per questa selezione");
+            return;
+        }
+        const layouts = [];
+        mapLayoutObserver = new ResizeObserver(() => {
+            cancelAnimationFrame(mapLayoutFrame);
+            mapLayoutFrame = requestAnimationFrame(() => layouts.forEach(place => place()));
+        });
+        for (const bandModel of bands) {
             const {specific} = bandModel;
             const band = document.createElement("section"); band.dataset.specific = specific;
-            band.style.cssText = "padding:12px;border:1px solid #cbd5e1;border-radius:12px;background:#fff;";
-            const label = document.createElement("h3");label.textContent = specific || "Tutti i sottotipi";label.style.cssText = "font-size:15px;font-weight:800;margin:0 0 10px;";band.append(label);
+            band.style.cssText = "padding:8px;border:1px solid #cbd5e1;border-radius:10px;background:#fff;";
+            const label = document.createElement("h3");label.textContent = specific || "Tutti i sottotipi";label.style.cssText = "font-size:15px;font-weight:800;margin:0 0 4px;";band.append(label);
             const headers = document.createElement("div");
-            headers.style.cssText = `display:grid;grid-template-columns:${columnTemplate};gap:8px;margin-bottom:8px;position:sticky;top:0;background:#fff;padding:6px 0;z-index:1;`;
+            const columnTemplate = settings.map((_,index) => bandModel.segments.some(segment => segment.start <= index && index < segment.end) ? "minmax(0,1fr)" : "110px").join(" ");
+            headers.style.cssText = `display:grid;grid-template-columns:${columnTemplate};gap:${gap}px;margin-bottom:4px;position:sticky;top:0;background:#fff;padding:3px 0;z-index:1;`;
             for (const setting of settings) {
                 const header = document.createElement("div");header.className = "map-col-header";header.textContent = setting;
-                header.style.cssText = "padding:8px;border-radius:7px;background:#f1f5f9;text-align:center;font-size:12px;font-weight:800;color:#334155;";headers.append(header);
+                header.style.cssText = "padding:5px;border-radius:6px;background:#f1f5f9;text-align:center;font-size:12px;font-weight:800;color:#334155;";headers.append(header);
             }
             band.append(headers);
-            const grid = document.createElement("div");grid.style.cssText = `display:grid;grid-template-columns:${columnTemplate};gap:8px;align-items:stretch;`;
+            const grid = document.createElement("div");grid.style.position = "relative";
+            const cards = [];
             for (const segment of bandModel.segments) {
-                const {study,start,end,lane,biomarkers} = segment, card = document.createElement("button");card.type = "button";
+                const {study,start,end} = segment, card = document.createElement("button");card.type = "button";
+                const labels = map.cardLabels(segment);
+                const description = map.descriptionFor(study);
                 const color = getHarmoniousColor(selectedArea, specific), activation = String(study.status || "").toLowerCase() === "in_attivazione";
                 card.dataset.studyId = study.id; card.dataset.settings = settings.slice(start,end).join("|");
-                card.title = [study.title, globalThis.TrialsStudyMap.descriptionFor(study), study.subtitle, ...(biomarkers || []), settings.slice(start,end).join(" · ")].filter(Boolean).join("\n");
-                card.style.cssText = `grid-column:${start+1} / ${end+1};grid-row:${lane+1};padding:10px 12px;border-radius:9px;border:2px ${activation?'dashed':'solid'} ${color.border};background:#fff;text-align:left;overflow-wrap:anywhere;box-shadow:0 1px 3px #0001;`;
+                card.title = [study.title, ...labels.map(label => label.title), description, settings.slice(start,end).join(" · ")].filter(Boolean).join("\n");
+                card.style.cssText = `position:absolute;box-sizing:border-box;padding:6px 8px;border-radius:7px;border:2px ${activation?'dashed':'solid'} ${color.border};background:#fff;text-align:left;overflow-wrap:anywhere;`;
                 const cardTitle = document.createElement("div");
                 cardTitle.className = "map-card-title";
-                cardTitle.style.cssText = "display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 6px;font-size:var(--map-title-size,14px);line-height:1.3;font-weight:800;";
+                cardTitle.style.cssText = "display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 5px;font-size:var(--map-title-size,14px);line-height:1.3;font-weight:800;";
                 const studyName = document.createElement("span");
                 studyName.textContent = study.title || "";
                 cardTitle.append(studyName);
-                for (const marker of biomarkers || []) {
+                for (const label of labels) {
                     const badge = document.createElement("span");
-                    badge.className = "inline-flex rounded-md bg-purple-100 px-1.5 py-0.5 text-xs font-semibold text-purple-900";
-                    badge.textContent = marker;
+                    badge.dataset.mapLabel = label.kind;
+                    badge.style.cssText = `border-radius:4px;padding:1px 4px;font-size:0.8em;line-height:1.2;font-weight:700;background:${label.fill};color:${label.ink};`;
+                    badge.textContent = label.text;
                     cardTitle.append(badge);
                 }
                 card.append(cardTitle);
-                if (mapShowSubtitles?.checked && globalThis.TrialsStudyMap.descriptionFor(study)) {
-                    const subtitle = document.createElement("div");subtitle.className = "map-card-subtitle";subtitle.textContent = globalThis.TrialsStudyMap.descriptionFor(study);subtitle.style.cssText = "font-size:var(--map-subtitle-size,11px);line-height:1.4;color:#475569;margin-top:5px;";card.append(subtitle);
+                if (mapShowSubtitles?.checked && description) {
+                    const subtitle = document.createElement("div");subtitle.className = "map-card-subtitle";subtitle.textContent = description;subtitle.style.cssText = "font-size:var(--map-subtitle-size,11px);line-height:1.35;color:#334155;margin-top:3px;";card.append(subtitle);
                 }
                 card.addEventListener("click", () => {window._openedFromMap = true;studyMapModal.classList.add("hidden");showStudyDetails(study,"trial");});grid.append(card);
+                cards.push({start,end,card});
             }
-            if (!bandModel.segments.length) {const empty = document.createElement("p");empty.textContent = "Nessuno studio per questa selezione";empty.style.cssText = "grid-column:1 / -1;color:#64748b;font-size:12px;";grid.append(empty);}
             band.append(grid);studyMapCanvasOuter.append(band);
+            const slots = settings.map(() => 1);
+            const place = () => {
+                const left = grid.getBoundingClientRect().left;
+                if (!grid.clientWidth) return;
+                const columns = [...headers.children].map(header => header.getBoundingClientRect());
+                for (const {start,end,card} of cards) {
+                    card.style.left = `${columns[start].left - left}px`;
+                    card.style.width = `${columns[end - 1].right - columns[start].left}px`;
+                }
+                const measured = cards.map(entry => ({...entry,h:Math.ceil(entry.card.getBoundingClientRect().height)}));
+                const packed = map.packCards(measured, slots, gap);
+                for (const {card,offset} of packed) card.style.top = `${offset}px`;
+                grid.style.height = `${Math.max(...packed.map(entry => entry.offset + entry.h))}px`;
+            };
+            layouts.push(place);
+            place();
+            mapLayoutObserver.observe(grid);
+            for (const {card} of cards) mapLayoutObserver.observe(card);
         }
     }
 
@@ -4632,6 +4672,7 @@ document.addEventListener("DOMContentLoaded", () => {
                 titleSize:Number(mapTitleFontSize?.value || 14),
                 subtitleSize:Number(mapSubtitleFontSize?.value || 11),
                 showSubtitles:!!mapShowSubtitles?.checked,
+                stackBands:true,
                 colors:getHarmoniousColor
             });
             const info = doc.mapPrintInfo, status = document.getElementById("mapPrintStatus");
